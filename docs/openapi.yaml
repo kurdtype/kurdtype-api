@@ -52,7 +52,7 @@ paths:
       summary: Send a 6-digit login code to a WhatsApp number
       description: |
         Always answers 202, whether or not the number already has an account.
-        Rate limited: 3 per minute and 10 per hour per phone + IP.
+        Rate limited: 3 per minute and 10 per hour per phone, and 60 per hour per IP.
       requestBody:
         required: true
         content:
