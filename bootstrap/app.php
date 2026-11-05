@@ -1,9 +1,16 @@
 <?php
 
+use App\Http\Middleware\SetRequestLocale;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -12,10 +19,37 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        $middleware->prepend(SetRequestLocale::class);
+        $middleware->redirectGuestsTo(fn () => null);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        $exceptions->render(fn (AuthenticationException $exception): JsonResponse => response()->json(
+            ['message' => __('errors.unauthenticated')],
+            401,
+        ));
+
+        $exceptions->render(fn (ThrottleRequestsException $exception): JsonResponse => response()->json(
+            ['message' => __('errors.too_many_attempts')],
+            429,
+            $exception->getHeaders(),
+        ));
+
+        $exceptions->render(fn (NotFoundHttpException $exception): JsonResponse => response()->json(
+            ['message' => __('errors.not_found')],
+            404,
+        ));
+
+        $exceptions->render(fn (MethodNotAllowedHttpException $exception): JsonResponse => response()->json(
+            ['message' => __('errors.method_not_allowed')],
+            405,
+            $exception->getHeaders(),
+        ));
+
+        $exceptions->respond(fn (Response $response): Response => $response->getStatusCode() === 500 && ! config('app.debug')
+            ? response()->json(['message' => __('errors.server_error')], 500)
+            : $response);
     })->create();

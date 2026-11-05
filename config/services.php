@@ -14,6 +14,11 @@ return [
     |
     */
 
+    'otpiq' => [
+        'key' => env('OTPIQ_API_KEY'),
+        'url' => env('OTPIQ_URL', 'https://api.otpiq.com/api'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],
