@@ -5,14 +5,15 @@ Laravel JSON API for KurdType, a Sorani Kurdish typing test. Alwand builds this 
 ## Project Rules
 
 - **Contract first.** `docs/openapi.yaml` is the contract with the frontend. Alwand and Mohammed agree on a change first, then update that file, then change the code. Do not add or change an endpoint that the contract does not describe.
-- **Feature test per endpoint.** Every endpoint has a Pest feature test that checks its contract, including its documented error responses.
+- **Feature test per endpoint.** Every endpoint has a Pest feature test that checks its contract, including its documented error responses. Run `vendor/bin/sail test` before saying work is done.
+- **One branch per feature.** Do not commit directly to `main`. Work on a feature branch and merge it through a pull request.
 - **Sanctum tokens.** Authenticate with Laravel Sanctum personal access tokens sent as `Authorization: Bearer <token>`. Do not use cookies or sessions for authentication.
 - **Kurdish by default, English on request.** Sorani Kurdish (`ckb`) is the default language and `Accept-Language: en` switches to English. Validation and error messages exist in both languages and come back in the requested one.
 - **API shape.** All routes live in `routes/api.php` under `/api/v1`, and responses use API Resources.
 - **WhatsApp login only.** Login is a one-time code sent through OTPIQ. There are no passwords.
 - **Never trust the browser's WPM.** The server recalculates WPM, raw WPM and accuracy on finish.
 - **Leaderboard keys.** The leaderboard uses the Redis sorted sets `lb:{duration}:all` and `lb:{duration}:day:{date}`.
-- **Kurdish text.** Words are Sorani Kurdish in Arabic script, right to left, and are stored as `utf8mb4`.
+- **Kurdish text.** Typing words are always Sorani Kurdish, whatever the interface language. They use Arabic script, run right to left, and are stored as `utf8mb4`.
 - **Local development.** Run the app, Artisan, Composer and tests through Sail (`vendor/bin/sail`), because `.env` points at the `mysql` and `redis` containers.
 
 <laravel-boost-guidelines>
