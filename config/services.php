@@ -17,7 +17,6 @@ return [
     'otpiq' => [
         'key' => env('OTPIQ_API_KEY'),
         'url' => env('OTPIQ_URL', 'https://api.otpiq.com/api'),
-        'pretend' => env('OTPIQ_PRETEND', false),
     ],
 
     'postmark' => [

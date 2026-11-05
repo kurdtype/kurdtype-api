@@ -2,20 +2,19 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\OtpDeliveryRefused;
+use App\Services\OtpSender;
 use DateTimeInterface;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
-use RuntimeException;
+use SensitiveParameter;
 
 /**
- * Sends a login code through OTPIQ.
+ * Delivers a login code in the background.
  *
  * The job is encrypted because the plain code would otherwise sit in the jobs
- * and failed_jobs tables. The retry policy lives here rather than in
- * Http::retry() so there is only one place that decides when to send again.
+ * and failed_jobs tables.
  */
 class SendOtpCode implements ShouldBeEncrypted, ShouldQueue
 {
@@ -36,7 +35,7 @@ class SendOtpCode implements ShouldBeEncrypted, ShouldQueue
     /**
      * Create a new job instance.
      */
-    public function __construct(public string $phone, public string $code) {}
+    public function __construct(public string $phone, #[SensitiveParameter] public string $code) {}
 
     /**
      * Stop retrying while the code is still worth receiving.
@@ -50,38 +49,17 @@ class SendOtpCode implements ShouldBeEncrypted, ShouldQueue
      * Execute the job.
      *
      * Connection failures and server errors throw, so the queue tries again.
-     * A client error will not fix itself, so it fails the job straight away.
+     * A refused message will not fix itself, so it fails the job straight away.
+     * It is reported as well, because failing a job writes nothing to the log,
+     * and running out of OTPIQ credit would otherwise go unnoticed.
      */
-    public function handle(): void
+    public function handle(OtpSender $otpSender): void
     {
-        if (config('services.otpiq.pretend') && app()->isLocal()) {
-            Log::info("OTP code for {$this->phone}: {$this->code}");
-
-            return;
-        }
-
-        $response = Http::baseUrl(config('services.otpiq.url'))
-            ->withToken(config('services.otpiq.key'))
-            ->acceptJson()
-            ->connectTimeout(3)
-            ->timeout(10)
-            ->post('sms', [
-                'phoneNumber' => $this->phone,
-                'smsType' => 'verification',
-                'verificationCode' => $this->code,
-                'provider' => 'whatsapp',
-            ]);
-
-        if ($response->clientError()) {
-            $this->fail(new RuntimeException(
-                "OTPIQ refused the message with HTTP {$response->status()}: ".$response->json('message'),
-            ));
-
-            return;
-        }
-
-        if ($response->serverError()) {
-            throw new RuntimeException("OTPIQ failed with HTTP {$response->status()}.");
+        try {
+            $otpSender->send($this->phone, $this->code);
+        } catch (OtpDeliveryRefused $exception) {
+            report($exception);
+            $this->fail($exception);
         }
     }
 }

@@ -1,6 +1,12 @@
 <?php
 
+use App\Jobs\SendOtpCode;
 use App\Models\OtpCode;
+use App\Models\User;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
+use Laravel\Sanctum\Sanctum;
 
 /*
  * The test client sends "Accept-Language: en-us,en;q=0.5" unless told otherwise,
@@ -66,4 +72,55 @@ it('answers the rate limit in the requested language', function (string $languag
 })->with([
     'Kurdish' => ['ckb', 'هەوڵی زۆرت دا. تکایە کەمێک چاوەڕێ بکە.'],
     'English' => ['en', 'Too Many Attempts.'],
+]);
+
+it('confirms a sent code in the requested language', function (string $language, string $expectedMessage) {
+    Queue::fake([SendOtpCode::class]);
+
+    $response = $this->withHeader('Accept-Language', $language)
+        ->postJson('/api/v1/auth/otp/request', ['phone' => '9647501234567']);
+
+    $response->assertAccepted()->assertJsonPath('message', $expectedMessage);
+})->with([
+    'Kurdish' => ['ckb', 'کۆدەکە لە واتسئاپ نێردرا.'],
+    'English' => ['en', 'Code sent on WhatsApp.'],
+]);
+
+it('explains a bad username in the requested language', function (string $language, string $expectedMessage) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', $language)->patchJson('/api/v1/me', ['username' => 'a b']);
+
+    $response->assertUnprocessable()->assertJsonPath('errors.username', [$expectedMessage]);
+})->with([
+    'Kurdish' => ['ckb', 'ناوی بەکارهێنەر دەبێت 3 تا 20 نووسە بێت: پیتی کوردی، پیتی لاتینی، ژمارە و _.'],
+    'English' => ['en', 'The username must be 3 to 20 characters: Kurdish or Latin letters, digits and _.'],
+]);
+
+it('answers 404 and 405 in the requested language', function (string $language, string $notFound, string $notAllowed) {
+    $this->withHeader('Accept-Language', $language)
+        ->getJson('/api/v1/nothing-here')
+        ->assertNotFound()
+        ->assertExactJson(['message' => $notFound]);
+
+    $this->withHeader('Accept-Language', $language)
+        ->deleteJson('/api/v1/me')
+        ->assertMethodNotAllowed()
+        ->assertExactJson(['message' => $notAllowed]);
+})->with([
+    'Kurdish' => ['ckb', 'نەدۆزرایەوە.', 'ئەم جۆرە داواکارییە ڕێگەپێدراو نییە.'],
+    'English' => ['en', 'Not found.', 'Method not allowed.'],
+]);
+
+it('answers a server error in the requested language without its details', function (string $language, string $expectedMessage) {
+    Exceptions::fake();
+    config(['app.debug' => false]);
+    Route::get('/api/v1/broken', fn () => throw new RuntimeException('Secret detail'));
+
+    $response = $this->withHeader('Accept-Language', $language)->getJson('/api/v1/broken');
+
+    $response->assertInternalServerError()->assertExactJson(['message' => $expectedMessage]);
+})->with([
+    'Kurdish' => ['ckb', 'هەڵەیەک لە ڕاژەکار ڕوویدا.'],
+    'English' => ['en', 'Server error.'],
 ]);

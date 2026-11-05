@@ -52,7 +52,8 @@ paths:
       summary: Send a 6-digit login code to a WhatsApp number
       description: |
         Always answers 202, whether or not the number already has an account.
-        Rate limited: 3 per minute and 10 per hour per phone, and 60 per hour per IP.
+        Rate limited: 3 per minute and 10 per hour per phone, and 200 codes sent per hour per IP.
+        Only a request that sends a code counts towards the IP limit.
       requestBody:
         required: true
         content:
@@ -73,7 +74,7 @@ paths:
                 properties:
                   message: { type: string, example: Code sent on WhatsApp. }
                   expires_in: { type: integer, description: Seconds until the code expires, example: 300 }
-                  resend_after: { type: integer, description: Seconds before another code can be requested, example: 60 }
+                  resend_after: { type: integer, description: 'Seconds the site should wait before showing "Resend". This is guidance; the server only enforces the rate limits above.', example: 60 }
         '422': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -462,11 +463,13 @@ components:
     Username:
       type: string
       description: |
-        3 to 20 characters. Kurdish (Arabic-script) letters, Latin letters,
-        digits and underscore. Unique, compared after normalising (e.g. ي → ی, ك → ک).
+        3 to 20 characters. Arabic-script letters (which cover every Kurdish letter),
+        Latin letters, digits and underscore. Invisible characters, the kashida,
+        punctuation and combining marks are refused, so names can't look identical.
+        Unique, compared after normalising (e.g. ي → ی, ى → ی, ك → ک).
       minLength: 3
       maxLength: 20
-      pattern: '^[؀-ۿA-Za-z0-9_]{3,20}$'
+      pattern: '^[\u0620-\u063F\u0641-\u064A\u0660-\u0669\u0671-\u06D3\u06D5\u06F0-\u06F9A-Za-z0-9_]{3,20}$'
       example: ئالوەند
 
     Duration:

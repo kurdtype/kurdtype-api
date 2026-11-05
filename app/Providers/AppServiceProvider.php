@@ -2,6 +2,10 @@
 
 namespace App\Providers;
 
+use App\Models\OtpCode;
+use App\Services\LogOtpSender;
+use App\Services\OtpiqOtpSender;
+use App\Services\OtpSender;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -14,7 +18,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(OtpSender::class, fn (): OtpSender => $this->app->isLocal()
+            ? new LogOtpSender
+            : new OtpiqOtpSender);
     }
 
     /**
@@ -28,23 +34,26 @@ class AppServiceProvider extends ServiceProvider
     /**
      * Define the rate limiters for the login endpoints.
      *
-     * Limiters run before validation, so `phone` can still be anything here.
-     * The IP limit is loose because Iraqi mobile networks share IP addresses.
+     * Limiters run before validation, so `phone` can still be anything here,
+     * and a bad number must get its 422 however often it is sent. The IP limit
+     * on sending is not here for the same reason: only a request that sends a
+     * code may count towards it, so RequestOtpController applies it.
      * Verify is limited on phone and IP together, because a limit on the phone
      * alone would let a stranger lock its owner out of logging in.
      */
     private function configureRateLimiting(): void
     {
-        RateLimiter::for('otp-request', function (Request $request): array {
+        RateLimiter::for('otp-request', function (Request $request): Limit|array {
             $phone = $request->input('phone');
-            $limits = [Limit::perHour(60)->by('ip:'.$request->ip())];
 
-            if (is_string($phone)) {
-                $limits[] = Limit::perMinute(3)->by('phone-minute:'.$phone);
-                $limits[] = Limit::perHour(10)->by('phone-hour:'.$phone);
+            if (! is_string($phone) || preg_match(OtpCode::PHONE_PATTERN, $phone) !== 1) {
+                return Limit::none();
             }
 
-            return $limits;
+            return [
+                Limit::perMinute(3)->by('phone-minute:'.$phone),
+                Limit::perHour(10)->by('phone-hour:'.$phone),
+            ];
         });
 
         RateLimiter::for('otp-verify', function (Request $request): Limit {

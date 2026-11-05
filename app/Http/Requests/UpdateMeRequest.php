@@ -25,12 +25,16 @@ class UpdateMeRequest extends FormRequest
         $username = $this->input('username');
 
         if (is_string($username)) {
-            $this->merge(['username' => strtr($username, ['ي' => 'ی', 'ك' => 'ک'])]);
+            $this->merge(['username' => strtr($username, ['ي' => 'ی', 'ى' => 'ی', 'ك' => 'ک'])]);
         }
     }
 
     /**
      * Get the validation rules that apply to the request.
+     *
+     * The ranges are Arabic-script letters and digits only. They leave out
+     * invisible characters, the kashida, punctuation and combining marks, which
+     * would let one person's name look identical to another's.
      *
      * @return array<string, ValidationRule|array<mixed>|string>
      */
@@ -40,7 +44,7 @@ class UpdateMeRequest extends FormRequest
             'username' => [
                 'required',
                 'string',
-                'regex:/^[\x{0600}-\x{06FF}A-Za-z0-9_]{3,20}\z/u',
+                'regex:/^[\x{0620}-\x{063F}\x{0641}-\x{064A}\x{0660}-\x{0669}\x{0671}-\x{06D3}\x{06D5}\x{06F0}-\x{06F9}A-Za-z0-9_]{3,20}\z/u',
                 Rule::unique('users', 'username')->ignore($this->user()),
             ],
         ];

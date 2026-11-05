@@ -3,6 +3,8 @@
 use App\Jobs\SendOtpCode;
 use App\Models\OtpCode;
 use App\Models\User;
+use App\Services\OtpService;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 
@@ -115,18 +117,90 @@ it('limits a phone to 10 codes an hour', function () {
     $response->assertTooManyRequests()->assertHeader('Retry-After');
 });
 
-it('limits an IP to 60 requests an hour across different phones', function () {
+it('limits an IP to 200 codes an hour across different phones', function () {
     Queue::fake([SendOtpCode::class]);
 
-    foreach (range(1, 60) as $request) {
-        $this->postJson('/api/v1/auth/otp/request', ['phone' => '96475012345'.sprintf('%02d', $request)])
+    foreach (range(1, 200) as $request) {
+        $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647501'.sprintf('%06d', $request)])
             ->assertAccepted();
     }
 
-    $response = $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647509999999']);
+    $response = $this->withHeader('Accept-Language', 'en')
+        ->postJson('/api/v1/auth/otp/request', ['phone' => '9647509999999']);
 
-    $response->assertTooManyRequests()->assertHeader('Retry-After');
-    expect(OtpCode::query()->count())->toBe(60);
+    $response->assertTooManyRequests()
+        ->assertHeader('Retry-After')
+        ->assertExactJson(['message' => 'Too Many Attempts.']);
+    expect(OtpCode::query()->count())->toBe(200);
+    Queue::assertPushedTimes(SendOtpCode::class, 200);
+});
+
+it('holds the IP limit for an hour and then lets the IP send again', function () {
+    Queue::fake([SendOtpCode::class]);
+
+    foreach (range(1, 200) as $request) {
+        $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647501'.sprintf('%06d', $request)])
+            ->assertAccepted();
+    }
+
+    $this->travel(59)->minutes();
+    $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647509999999'])->assertTooManyRequests();
+
+    $this->travel(2)->minutes();
+    $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647509999999'])->assertAccepted();
+});
+
+it('does not count a request towards the IP limit when no code could be issued', function () {
+    Exceptions::fake();
+    $this->mock(OtpService::class)->shouldReceive('issue')->andThrow(new RuntimeException('Database is down'));
+
+    foreach (range(1, 201) as $request) {
+        $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647501'.sprintf('%06d', $request)])
+            ->assertInternalServerError();
+    }
+});
+
+it('keeps the IP limit separate for each IP', function () {
+    Queue::fake([SendOtpCode::class]);
+
+    foreach (range(1, 200) as $request) {
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.1'])
+            ->postJson('/api/v1/auth/otp/request', ['phone' => '9647501'.sprintf('%06d', $request)])
+            ->assertAccepted();
+    }
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.2'])
+        ->postJson('/api/v1/auth/otp/request', ['phone' => '9647509999999'])
+        ->assertAccepted();
+});
+
+it('does not count invalid requests towards the IP limit', function () {
+    Queue::fake([SendOtpCode::class]);
+
+    foreach (range(1, 201) as $request) {
+        $this->postJson('/api/v1/auth/otp/request', ['phone' => 'not-a-phone'])->assertUnprocessable();
+    }
+
+    $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647501234567'])->assertAccepted();
+});
+
+it('does not count requests refused by a phone limit towards the IP limit', function () {
+    Queue::fake([SendOtpCode::class]);
+
+    foreach (range(1, 3) as $request) {
+        $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647501234567'])->assertAccepted();
+    }
+
+    foreach (range(1, 50) as $request) {
+        $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647501234567'])->assertTooManyRequests();
+    }
+
+    foreach (range(1, 197) as $request) {
+        $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647502'.sprintf('%06d', $request)])
+            ->assertAccepted();
+    }
+
+    $this->postJson('/api/v1/auth/otp/request', ['phone' => '9647509999999'])->assertTooManyRequests();
 });
 
 it('does not put requests without a phone in one shared limit', function () {

@@ -203,6 +203,8 @@ return [
     |
     */
 
-    'attributes' => [],
+    'attributes' => [
+        'username' => 'username',
+    ],
 
 ];

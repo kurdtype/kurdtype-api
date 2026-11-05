@@ -31,6 +31,11 @@ class OtpCode extends Model
     public const int MAX_ATTEMPTS = 5;
 
     /**
+     * How many codes one IP can have sent in an hour.
+     */
+    public const int MAX_SENDS_PER_IP_PER_HOUR = 200;
+
+    /**
      * An Iraqi mobile number as the contract defines it.
      */
     public const string PHONE_PATTERN = '/^9647[0-9]{9}\z/';

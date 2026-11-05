@@ -144,6 +144,16 @@ it('limits verify attempts for a phone from one IP to 10 a minute', function () 
     $response->assertTooManyRequests()->assertHeader('Retry-After');
 });
 
+it('keeps the verify limit separate for each phone from one IP', function () {
+    foreach (range(1, 10) as $request) {
+        $this->postJson('/api/v1/auth/otp/verify', ['phone' => '9647501234567', 'code' => '000000'])
+            ->assertUnprocessable();
+    }
+
+    $this->postJson('/api/v1/auth/otp/verify', ['phone' => '9647509999999', 'code' => '000000'])
+        ->assertUnprocessable();
+});
+
 it('does not let one IP lock another IP out of verifying a phone', function () {
     foreach (range(1, 11) as $request) {
         $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.1'])
