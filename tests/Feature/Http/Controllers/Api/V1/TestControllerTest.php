@@ -1,0 +1,440 @@
+<?php
+
+use App\Enums\RejectReason;
+use App\Enums\TestStatus;
+use App\Models\Test;
+use App\Models\User;
+use App\Models\Word;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
+
+/**
+ * Start a test at noon for a logged-in user, then move the clock to the moment
+ * they send the result. No test here reads the real time.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function testFinishedAfter(float $seconds, array $attributes = [], ?User $user = null): Test
+{
+    Carbon::setTestNow('2026-11-05 12:00:00.000');
+
+    $test = Test::factory()->for($user ?? User::factory())->create($attributes);
+
+    Carbon::setTestNow(Carbon::parse('2026-11-05 12:00:00.000')->addMilliseconds((int) ($seconds * 1000)));
+
+    return $test;
+}
+
+it('starts a test with enough words for its duration', function (int $duration, int $wordCount) {
+    Carbon::setTestNow('2026-11-05 12:00:00.250');
+    $user = User::factory()->create();
+    Word::factory()->count(12)->create();
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson('/api/v1/tests', ['duration' => $duration]);
+
+    $response->assertCreated()
+        ->assertJsonPath('data.duration', $duration)
+        ->assertJsonPath('data.started_at', '2026-11-05T12:00:00+00:00')
+        ->assertJsonCount($wordCount, 'data.words');
+    $test = Test::query()->sole();
+    expect($response->json('data'))->toHaveKeys(['id', 'duration', 'words', 'started_at'])
+        ->and($response->json('data.id'))->toBe($test->id)
+        ->and(Str::isUlid($test->id))->toBeTrue()
+        ->and($test->user_id)->toBe($user->id)
+        ->and($test->duration_s)->toBe($duration)
+        ->and($test->words)->toBe($response->json('data.words'))
+        ->and($test->status)->toBe(TestStatus::Started)
+        ->and($test->started_at->format('Y-m-d H:i:s.v'))->toBe('2026-11-05 12:00:00.250');
+})->with([
+    '15 seconds' => [15, 75],
+    '30 seconds' => [30, 150],
+    '60 seconds' => [60, 300],
+    '120 seconds' => [120, 600],
+]);
+
+it('takes the start time from the server, not the request', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00');
+    Word::factory()->create();
+    Sanctum::actingAs(User::factory()->create());
+
+    $this->postJson('/api/v1/tests', ['duration' => 15, 'started_at' => '2020-01-01T00:00:00+00:00', 'words' => ['ئاو']])
+        ->assertCreated()
+        ->assertJsonPath('data.started_at', '2026-11-05T12:00:00+00:00');
+
+    expect(Test::query()->sole()->words)->not->toBe(['ئاو']);
+});
+
+it('answers 401 when a guest starts a test', function () {
+    $response = $this->postJson('/api/v1/tests', ['duration' => 15]);
+
+    $response->assertUnauthorized();
+    expect(Test::query()->count())->toBe(0);
+});
+
+it('answers 422 for a duration outside the contract', function (array $body) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->postJson('/api/v1/tests', $body);
+
+    $response->assertUnprocessable()->assertJsonValidationErrors(['duration']);
+    expect(Test::query()->count())->toBe(0);
+})->with([
+    'missing' => [[]],
+    'not an allowed length' => [['duration' => 20]],
+    'a string' => [['duration' => '15']],
+    'text' => [['duration' => 'long']],
+]);
+
+it('explains a bad duration in Kurdish by default', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', '')->postJson('/api/v1/tests', ['duration' => 20]);
+
+    $response->assertUnprocessable()->assertJsonPath('errors.duration', ['بەهای ماوە هەڵەیە.']);
+});
+
+it('finishes a correct test and checks the WPM math, spaces included', function () {
+    $user = User::factory()->create();
+    $keystrokes = humanKeystrokes(str_repeat('کتێب ', 44), 30);
+    $test = testFinishedAfter(30.5, ['duration_s' => 30, 'words' => array_fill(0, 44, 'کتێب')], $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => $keystrokes]);
+
+    $response->assertOk()->assertExactJson(['data' => [
+        'id' => $test->id,
+        'duration' => 30,
+        'status' => 'completed',
+        'wpm' => 88.0,
+        'raw_wpm' => 88.0,
+        'accuracy' => 100.0,
+        'correct_chars' => 220,
+        'incorrect_chars' => 0,
+        'is_personal_best' => true,
+        'rank' => null,
+        'reject_reason' => null,
+        'finished_at' => '2026-11-05T12:00:30+00:00',
+    ]]);
+    $test->refresh();
+    expect($test->status)->toBe(TestStatus::Completed)
+        ->and($test->wpm)->toBe(88.0)
+        ->and($test->raw_wpm)->toBe(88.0)
+        ->and($test->accuracy)->toBe(100.0)
+        ->and($test->correct_chars)->toBe(220)
+        ->and($test->incorrect_chars)->toBe(0)
+        ->and($test->extra_chars)->toBe(0)
+        ->and($test->missed_chars)->toBe(0)
+        ->and($test->keystrokes)->toBe($keystrokes)
+        ->and($test->reject_reason)->toBeNull()
+        ->and($test->finished_at->format('Y-m-d H:i:s.v'))->toBe('2026-11-05 12:00:30.500');
+});
+
+it('ignores any score the browser sends', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", [
+        'keystrokes' => humanKeystrokes('کتێب ئاو جوان'),
+        'wpm' => 299,
+        'raw_wpm' => 299,
+        'accuracy' => 100,
+        'status' => 'completed',
+    ]);
+
+    $response->assertOk()->assertJsonPath('data.wpm', 10.4);
+    expect($test->refresh()->wpm)->toBe(10.4);
+});
+
+it('saves a rejected test and tells the user why', function (float $seconds, string $text, RejectReason $reason, string $message) {
+    $user = User::factory()->create();
+    $keystrokes = humanKeystrokes($text);
+    $test = testFinishedAfter($seconds, ['words' => array_fill(0, 200, 'کتێب')], $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->withHeader('Accept-Language', 'en')
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => $keystrokes]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.status', 'rejected')
+        ->assertJsonPath('data.reject_reason', $message)
+        ->assertJsonPath('data.is_personal_best', false)
+        ->assertJsonPath('data.rank', null);
+    $test->refresh();
+    expect($test->status)->toBe(TestStatus::Rejected)
+        ->and($test->reject_reason)->toBe($reason)
+        ->and($test->keystrokes)->toBe($keystrokes)
+        ->and($test->finished_at)->not->toBeNull();
+})->with([
+    'too fast' => [14.999, 'کتێب', RejectReason::FinishedTooEarly, 'The test was finished before its time was up.'],
+    'too late' => [18.001, 'کتێب', RejectReason::FinishedTooLate, 'The result arrived too long after the test ended.'],
+    '400 WPM' => [15, str_repeat('کتێب ', 100), RejectReason::WpmTooHigh, 'This speed is faster than a person can type.'],
+    'other words' => [15, 'جوان باران خۆر', RejectReason::WordsMismatch, 'The typed text does not match the words of the test.'],
+]);
+
+it('rejects robot keystrokes', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, ['words' => array_fill(0, 10, 'کتێب')], $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->withHeader('Accept-Language', 'en')
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => robotKeystrokes(str_repeat('کتێب ', 10))]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.status', 'rejected')
+        ->assertJsonPath('data.reject_reason', 'The keystrokes look automated.');
+    expect($test->refresh()->reject_reason)->toBe(RejectReason::RoboticTiming);
+});
+
+it('accepts a result at either edge of the time window', function (float $seconds) {
+    $user = User::factory()->create();
+    $test = testFinishedAfter($seconds, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب')]);
+
+    $response->assertOk()->assertJsonPath('data.status', 'completed');
+})->with(['the exact duration' => [15], 'three seconds later' => [18]]);
+
+it('rejects a test with no keystrokes instead of refusing the request', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => []]);
+
+    $response->assertOk()->assertJsonPath('data.status', 'rejected');
+    expect($test->refresh()->reject_reason)->toBe(RejectReason::WordsMismatch);
+});
+
+it('explains a rejected test in Kurdish by default', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(14, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->withHeader('Accept-Language', '')
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب')]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.reject_reason', 'تاقیکردنەوەکە پێش تەواوبوونی کاتەکەی کۆتایی پێ هێنرا.');
+});
+
+it('stores only the keys that typed or erased something', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => [
+        ['k' => 'Shift', 't' => 100],
+        ['k' => 'ک', 't' => 200],
+        ['k' => 'Backspace', 't' => 300],
+        ['k' => 'ک', 't' => 400],
+    ]])->assertOk();
+
+    expect($test->refresh()->keystrokes)->toBe([
+        ['k' => 'ک', 't' => 200],
+        ['k' => 'Backspace', 't' => 300],
+        ['k' => 'ک', 't' => 400],
+    ]);
+});
+
+it('accepts the largest allowed log', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+    $keystrokes = array_fill(0, 5000, ['k' => 'Shift', 't' => 100]);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => $keystrokes]);
+
+    $response->assertOk();
+});
+
+it('answers 404 when the test does not exist', function (string $id) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', 'en')
+        ->postJson("/api/v1/tests/{$id}/finish", ['keystrokes' => []]);
+
+    $response->assertNotFound()->assertExactJson(['message' => 'Not found.']);
+})->with([
+    'an unknown id' => ['01JC8Q2W3E4R5T6Y7V8J9K0M1A'],
+    'not a ULID' => ['not-a-ulid'],
+]);
+
+it('answers 403 when the test belongs to someone else', function () {
+    $test = testFinishedAfter(15);
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', 'en')
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب')]);
+
+    $response->assertForbidden()->assertExactJson(['message' => 'You are not allowed to do this.']);
+    expect($test->refresh()->status)->toBe(TestStatus::Started);
+});
+
+it('answers 403 in Kurdish by default', function () {
+    $test = testFinishedAfter(15);
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', '')
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => []]);
+
+    $response->assertForbidden()->assertExactJson(['message' => 'ڕێگەت پێ نادرێت ئەم کارە بکەیت.']);
+});
+
+it('answers 409 when the test is already finished and keeps the first result', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+    $url = "/api/v1/tests/{$test->id}/finish";
+    $this->postJson($url, ['keystrokes' => humanKeystrokes('کتێب')])->assertOk();
+
+    $response = $this->withHeader('Accept-Language', 'en')
+        ->postJson($url, ['keystrokes' => humanKeystrokes('کتێب ئاو جوان')]);
+
+    $response->assertConflict()->assertExactJson(['message' => 'This test is already finished.']);
+    expect($test->refresh()->correct_chars)->toBe(4);
+});
+
+it('answers 409 in Kurdish by default', function () {
+    $test = Test::factory()->rejected()->create();
+    Sanctum::actingAs($test->user);
+
+    $response = $this->withHeader('Accept-Language', '')
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => []]);
+
+    $response->assertConflict()->assertExactJson(['message' => 'ئەم تاقیکردنەوەیە پێشتر تەواو بووە.']);
+    expect($test->refresh()->status)->toBe(TestStatus::Rejected);
+});
+
+it('answers 401 when a guest finishes a test', function () {
+    $test = Test::factory()->create();
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => []]);
+
+    $response->assertUnauthorized();
+    expect($test->refresh()->status)->toBe(TestStatus::Started);
+});
+
+it('answers 422 for a bad keystroke log and leaves the test open', function (array $body, string $field) {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", $body);
+
+    $response->assertUnprocessable()->assertJsonValidationErrors([$field]);
+    expect($test->refresh()->status)->toBe(TestStatus::Started);
+})->with(fn (): array => [
+    'missing' => [[], 'keystrokes'],
+    'not a list' => [['keystrokes' => 'ئاو'], 'keystrokes'],
+    'an object' => [['keystrokes' => ['a' => ['k' => 'ئ', 't' => 1]]], 'keystrokes'],
+    'too many' => [['keystrokes' => array_fill(0, 5001, ['k' => 'ئ', 't' => 1])], 'keystrokes'],
+    'an item that is not a keystroke' => [['keystrokes' => ['ئ']], 'keystrokes.0'],
+    'an item with extra fields' => [['keystrokes' => [['k' => 'ئ', 't' => 1, 'wpm' => 300]]], 'keystrokes.0'],
+    'no key' => [['keystrokes' => [['t' => 1]]], 'keystrokes.0.k'],
+    'a key that is not text' => [['keystrokes' => [['k' => 5, 't' => 1]]], 'keystrokes.0.k'],
+    'an empty key' => [['keystrokes' => [['k' => '', 't' => 1]]], 'keystrokes.0.k'],
+    'a key that is too long' => [['keystrokes' => [['k' => str_repeat('ئ', 33), 't' => 1]]], 'keystrokes.0.k'],
+    'no time' => [['keystrokes' => [['k' => 'ئ']]], 'keystrokes.0.t'],
+    'a negative time' => [['keystrokes' => [['k' => 'ئ', 't' => -1]]], 'keystrokes.0.t'],
+    'a decimal time' => [['keystrokes' => [['k' => 'ئ', 't' => 1.5]]], 'keystrokes.0.t'],
+    'a time sent as text' => [['keystrokes' => [['k' => 'ئ', 't' => '1']]], 'keystrokes.0.t'],
+]);
+
+it('refuses an oversized log without checking every entry in it', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->withHeader('Accept-Language', 'en')
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => array_fill(0, 5001, 'not a keystroke')]);
+
+    $response->assertUnprocessable()->assertExactJson([
+        'message' => 'The keystrokes field must not have more than 5000 items.',
+        'errors' => ['keystrokes' => ['The keystrokes field must not have more than 5000 items.']],
+    ]);
+});
+
+it('answers 422 rather than 500 for a list key that is not valid text', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish?keystrokes%5B%FF%5D=a", []);
+
+    $response->assertUnprocessable()->assertJsonValidationErrors(['keystrokes']);
+    expect($test->refresh()->status)->toBe(TestStatus::Started);
+});
+
+it('explains a bad keystroke log in Kurdish by default', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->withHeader('Accept-Language', '')
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => [['k' => 'ئ', 't' => -1]]]);
+
+    $response->assertUnprocessable()
+        ->assertJsonPath('errors', ['keystrokes.0.t' => ['خانەی کاتی کلیل نابێت لە 0 کەمتر بێت.']]);
+});
+
+it('allows 30 finishes a minute per user and answers 429 after that', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00');
+    $user = User::factory()->create();
+    $url = '/api/v1/tests/01JC8Q2W3E4R5T6Y7V8J9K0M1A/finish';
+    Sanctum::actingAs($user);
+
+    foreach (range(1, 30) as $attempt) {
+        $this->postJson($url, ['keystrokes' => []])->assertNotFound();
+    }
+
+    $this->postJson($url, ['keystrokes' => []])->assertTooManyRequests()->assertHeader('Retry-After');
+
+    Sanctum::actingAs(User::factory()->create());
+    $this->postJson($url, ['keystrokes' => []])->assertNotFound();
+
+    Sanctum::actingAs($user);
+    Carbon::setTestNow('2026-11-05 12:01:01');
+    $this->postJson($url, ['keystrokes' => []])->assertNotFound();
+});
+
+it('marks the first completed test as a personal best', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب ئاو جوان')]);
+
+    $response->assertJsonPath('data.is_personal_best', true);
+});
+
+it('compares a test with the best so far for its duration', function (float $bestSoFar, bool $isPersonalBest) {
+    $user = User::factory()->create();
+    Test::factory()->for($user)->completed($bestSoFar)->create(['duration_s' => 15]);
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب ئاو جوان')]);
+
+    $response->assertJsonPath('data.wpm', 10.4)->assertJsonPath('data.is_personal_best', $isPersonalBest);
+})->with([
+    'beats it' => [10.39, true],
+    'ties with it' => [10.4, false],
+    'falls short of it' => [10.41, false],
+]);
+
+it('ignores scores that are not the user\'s completed tests for this duration', function () {
+    $user = User::factory()->create();
+    Test::factory()->for($user)->rejected(250)->create(['duration_s' => 15]);
+    Test::factory()->for($user)->completed(250)->create(['duration_s' => 30]);
+    Test::factory()->completed(250)->create(['duration_s' => 15]);
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب ئاو جوان')]);
+
+    $response->assertJsonPath('data.is_personal_best', true);
+});

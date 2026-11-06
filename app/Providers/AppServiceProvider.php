@@ -32,7 +32,7 @@ class AppServiceProvider extends ServiceProvider
     }
 
     /**
-     * Define the rate limiters for the login endpoints.
+     * Define the rate limiters.
      *
      * Limiters run before validation, so `phone` can still be anything here,
      * and a bad number must get its 422 however often it is sent. The IP limit
@@ -61,5 +61,7 @@ class AppServiceProvider extends ServiceProvider
 
             return Limit::perMinute(10)->by((is_string($phone) ? $phone : '').'|'.$request->ip());
         });
+
+        RateLimiter::for('test-finish', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));
     }
 }

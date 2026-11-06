@@ -276,6 +276,7 @@ paths:
                     items: { $ref: '#/components/schemas/Result' }
                   meta: { $ref: '#/components/schemas/PageMeta' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationError' }
 
   /words:
     get:
@@ -298,6 +299,7 @@ paths:
                     type: array
                     items: { type: string }
                     example: [کتێب, هاوڕێ, باران, ڕۆژ, جوان]
+        '422': { $ref: '#/components/responses/ValidationError' }
 
   /tests:
     post:
