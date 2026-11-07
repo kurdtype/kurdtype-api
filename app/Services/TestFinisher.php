@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\TestStatus;
 use App\Exceptions\TestAlreadyFinished;
+use App\Exceptions\TestNotStarted;
 use App\Models\Test;
 use Illuminate\Support\Facades\DB;
 
@@ -23,11 +24,16 @@ class TestFinisher
      * @param  list<array{k: string, t: int}>  $keystrokes
      *
      * @throws TestAlreadyFinished
+     * @throws TestNotStarted
      */
     public function finish(Test $test, array $keystrokes): Test
     {
         return DB::transaction(function () use ($test, $keystrokes): Test {
             $lockedTest = Test::query()->lockForUpdate()->findOrFail($test->getKey());
+
+            if ($lockedTest->status === TestStatus::Ready) {
+                throw new TestNotStarted;
+            }
 
             if ($lockedTest->status !== TestStatus::Started) {
                 throw new TestAlreadyFinished;

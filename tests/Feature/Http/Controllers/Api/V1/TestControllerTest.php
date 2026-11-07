@@ -26,8 +26,7 @@ function testFinishedAfter(float $seconds, array $attributes = [], ?User $user =
     return $test;
 }
 
-it('starts a test with enough words for its duration', function (int $duration, int $wordCount) {
-    Carbon::setTestNow('2026-11-05 12:00:00.250');
+it('creates a test with enough words for its duration and leaves the clock stopped', function (int $duration, int $wordCount) {
     $user = User::factory()->create();
     Word::factory()->count(12)->create();
     Sanctum::actingAs($user);
@@ -36,17 +35,16 @@ it('starts a test with enough words for its duration', function (int $duration, 
 
     $response->assertCreated()
         ->assertJsonPath('data.duration', $duration)
-        ->assertJsonPath('data.started_at', '2026-11-05T12:00:00+00:00')
         ->assertJsonCount($wordCount, 'data.words');
     $test = Test::query()->sole();
-    expect($response->json('data'))->toHaveKeys(['id', 'duration', 'words', 'started_at'])
+    expect(array_keys($response->json('data')))->toBe(['id', 'duration', 'words'])
         ->and($response->json('data.id'))->toBe($test->id)
         ->and(Str::isUlid($test->id))->toBeTrue()
         ->and($test->user_id)->toBe($user->id)
         ->and($test->duration_s)->toBe($duration)
         ->and($test->words)->toBe($response->json('data.words'))
-        ->and($test->status)->toBe(TestStatus::Started)
-        ->and($test->started_at->format('Y-m-d H:i:s.v'))->toBe('2026-11-05 12:00:00.250');
+        ->and($test->status)->toBe(TestStatus::Ready)
+        ->and($test->started_at)->toBeNull();
 })->with([
     '15 seconds' => [15, 75],
     '30 seconds' => [30, 150],
@@ -54,16 +52,16 @@ it('starts a test with enough words for its duration', function (int $duration, 
     '120 seconds' => [120, 600],
 ]);
 
-it('takes the start time from the server, not the request', function () {
-    Carbon::setTestNow('2026-11-05 12:00:00');
+it('takes the words from the server and ignores a start time in the request', function () {
     Word::factory()->create();
     Sanctum::actingAs(User::factory()->create());
 
     $this->postJson('/api/v1/tests', ['duration' => 15, 'started_at' => '2020-01-01T00:00:00+00:00', 'words' => ['ئاو']])
-        ->assertCreated()
-        ->assertJsonPath('data.started_at', '2026-11-05T12:00:00+00:00');
+        ->assertCreated();
 
-    expect(Test::query()->sole()->words)->not->toBe(['ئاو']);
+    $test = Test::query()->sole();
+    expect($test->words)->not->toBe(['ئاو'])
+        ->and($test->started_at)->toBeNull();
 });
 
 it('answers 401 when a guest starts a test', function () {
@@ -94,6 +92,115 @@ it('explains a bad duration in Kurdish by default', function () {
 
     $response->assertUnprocessable()->assertJsonPath('errors.duration', ['بەهای ماوە هەڵەیە.']);
 });
+
+it('starts the clock on the server, ignoring a time in the request', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00.250');
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/start", ['started_at' => '2020-01-01T00:00:00+00:00']);
+
+    $response->assertOk()->assertExactJson(['data' => [
+        'id' => $test->id,
+        'started_at' => '2026-11-05T12:00:00+00:00',
+    ]]);
+    $test->refresh();
+    expect($test->status)->toBe(TestStatus::Started)
+        ->and($test->started_at->format('Y-m-d H:i:s.v'))->toBe('2026-11-05 12:00:00.250');
+});
+
+it('does not count the wait before the first typed character', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00');
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+
+    Carbon::setTestNow('2026-11-05 12:05:00');
+    $this->postJson("/api/v1/tests/{$test->id}/start")->assertOk();
+
+    Carbon::setTestNow('2026-11-05 12:05:15');
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب ئاو جوان')]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.status', 'completed')
+        ->assertJsonPath('data.reject_reason', null);
+});
+
+it('keeps the first start time when the start is sent again', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00');
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+    $this->postJson("/api/v1/tests/{$test->id}/start")->assertOk();
+
+    Carbon::setTestNow('2026-11-05 12:00:10');
+    $response = $this->postJson("/api/v1/tests/{$test->id}/start");
+
+    $response->assertOk()->assertJsonPath('data.started_at', '2026-11-05T12:00:00+00:00');
+    expect($test->refresh()->started_at->toDateTimeString())->toBe('2026-11-05 12:00:00');
+});
+
+it('answers 401 when a guest starts the clock', function () {
+    $test = Test::factory()->ready()->create();
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/start");
+
+    $response->assertUnauthorized();
+    expect($test->refresh()->status)->toBe(TestStatus::Ready);
+});
+
+it('answers 403 when someone else starts the clock', function () {
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', 'en')->postJson("/api/v1/tests/{$test->id}/start");
+
+    $response->assertForbidden()->assertExactJson(['message' => 'You are not allowed to do this.']);
+    expect($test->refresh()->status)->toBe(TestStatus::Ready);
+});
+
+it('answers 404 when the test to start does not exist', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', 'en')
+        ->postJson('/api/v1/tests/01JC8Q2W3E4R5T6Y7V8J9K0M1A/start');
+
+    $response->assertNotFound()->assertExactJson(['message' => 'Not found.']);
+});
+
+it('answers 409 when the test to start is already finished', function () {
+    $test = Test::factory()->completed()->create(['started_at' => '2026-11-05 12:00:00']);
+    Sanctum::actingAs($test->user);
+
+    $response = $this->withHeader('Accept-Language', 'en')->postJson("/api/v1/tests/{$test->id}/start");
+
+    $response->assertConflict()->assertExactJson(['message' => 'This test is already finished.']);
+    expect($test->refresh()->started_at->toDateTimeString())->toBe('2026-11-05 12:00:00');
+});
+
+it('allows 30 starts a minute per user and answers 429 after that', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00');
+    $url = '/api/v1/tests/01JC8Q2W3E4R5T6Y7V8J9K0M1A/start';
+    Sanctum::actingAs(User::factory()->create());
+
+    foreach (range(1, 30) as $attempt) {
+        $this->postJson($url)->assertNotFound();
+    }
+
+    $this->postJson($url)->assertTooManyRequests()->assertHeader('Retry-After');
+});
+
+it('answers 409 when the clock was never started and leaves the test open', function (string $language, string $message) {
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+
+    $response = $this->withHeader('Accept-Language', $language)
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب')]);
+
+    $response->assertConflict()->assertExactJson(['message' => $message]);
+    expect($test->refresh()->status)->toBe(TestStatus::Ready);
+})->with([
+    'English' => ['en', 'This test has not started yet.'],
+    'Kurdish by default' => ['', 'ئەم تاقیکردنەوەیە هێشتا دەستی پێ نەکردووە.'],
+]);
 
 it('finishes a correct test and checks the WPM math, spaces included', function () {
     $user = User::factory()->create();
@@ -168,7 +275,7 @@ it('saves a rejected test and tells the user why', function (float $seconds, str
         ->and($test->keystrokes)->toBe($keystrokes)
         ->and($test->finished_at)->not->toBeNull();
 })->with([
-    'too fast' => [14.999, 'کتێب', RejectReason::FinishedTooEarly, 'The test was finished before its time was up.'],
+    'too fast' => [12.999, 'کتێب', RejectReason::FinishedTooEarly, 'The test was finished before its time was up.'],
     'too late' => [18.001, 'کتێب', RejectReason::FinishedTooLate, 'The result arrived too long after the test ended.'],
     '400 WPM' => [15, str_repeat('کتێب ', 100), RejectReason::WpmTooHigh, 'This speed is faster than a person can type.'],
     'other words' => [15, 'جوان باران خۆر', RejectReason::WordsMismatch, 'The typed text does not match the words of the test.'],
@@ -211,7 +318,7 @@ it('rejects a test with no keystrokes instead of refusing the request', function
 
 it('explains a rejected test in Kurdish by default', function () {
     $user = User::factory()->create();
-    $test = testFinishedAfter(14, user: $user);
+    $test = testFinishedAfter(12, user: $user);
     Sanctum::actingAs($user);
 
     $response = $this->withHeader('Accept-Language', '')

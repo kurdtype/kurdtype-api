@@ -143,7 +143,8 @@ it('rejects a result outside the time window', function (int $elapsedMillisecond
 
     expect($score->rejectReason)->toBe($reason);
 })->with([
-    'one millisecond before the end' => [14999, RejectReason::FinishedTooEarly],
+    'one millisecond before the early limit' => [12999, RejectReason::FinishedTooEarly],
+    'exactly at the early limit' => [13000, null],
     'exactly at the end' => [15000, null],
     'exactly at the end of the grace period' => [18000, null],
     'one millisecond after the grace period' => [18001, RejectReason::FinishedTooLate],

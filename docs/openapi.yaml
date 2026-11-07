@@ -304,8 +304,11 @@ paths:
   /tests:
     post:
       tags: [Tests]
-      summary: Start a test (logged-in users only)
-      description: The server stores the words and the start time, so the result can be checked on finish.
+      summary: Create a test and get its words (logged-in users only)
+      description: |
+        The server stores the words, so the result can be checked on finish.
+        The clock does not start here: the person can look at the words for as
+        long as they like. See `POST /tests/{id}/start`.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -318,7 +321,7 @@ paths:
                 duration: { $ref: '#/components/schemas/Duration' }
       responses:
         '201':
-          description: Test started
+          description: Test created
           content:
             application/json:
               schema:
@@ -326,7 +329,7 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [id, duration, words, started_at]
+                    required: [id, duration, words]
                     properties:
                       id: { type: string, description: ULID, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
                       duration: { $ref: '#/components/schemas/Duration' }
@@ -334,9 +337,47 @@ paths:
                         type: array
                         items: { type: string }
                         example: [ماڵ, کوردستان, ئاو, نان, شار]
-                      started_at: { type: string, format: date-time }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationError' }
+
+  /tests/{id}/start:
+    post:
+      tags: [Tests]
+      summary: Start the clock when the person types their first character
+      description: |
+        Send this on the first key that types a character, and start the
+        browser's countdown at that same moment. Shift, Backspace and a space
+        before the first letter do not start the test, and that space is not
+        logged. Do not make the person wait for the answer, but wait for it
+        before calling `/finish`.
+
+        Calling this again changes nothing and returns the first `started_at`,
+        so it is safe to retry after a network error.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Clock started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [id, started_at]
+                    properties:
+                      id: { type: string, description: ULID, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
+                      started_at: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { description: Test belongs to someone else }
+        '404': { description: Test not found }
+        '409': { description: Test already finished }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /tests/{id}/finish:
     post:
@@ -346,7 +387,9 @@ paths:
         The browser's own WPM is ignored. The server rebuilds the typed text from
         `keystrokes`, compares it with the words it sent, and calculates WPM,
         raw WPM and accuracy. A suspicious test is saved as rejected and gets
-        `status: rejected` back; it never reaches the leaderboard.
+        `status: rejected` back; it never reaches the leaderboard. The server
+        times the test from `POST /tests/{id}/start`, and the result may arrive
+        from 2 seconds before the test length to 3 seconds after it.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -377,7 +420,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { description: Test belongs to someone else }
         '404': { description: Test not found }
-        '409': { description: Test already finished }
+        '409': { description: Test already finished, or its clock was never started }
         '422': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -524,7 +567,7 @@ components:
           example: ڕ
         t:
           type: integer
-          description: Milliseconds since the test started.
+          description: Milliseconds since the first typed character, so that key has 0.
           example: 1840
 
     Result:

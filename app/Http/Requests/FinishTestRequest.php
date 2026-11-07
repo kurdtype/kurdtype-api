@@ -18,7 +18,7 @@ class FinishTestRequest extends FormRequest
     public const int MAX_KEY_LENGTH = 32;
 
     /**
-     * Only the person who started the test can finish it. This runs before the
+     * Only the person who created the test can finish it. This runs before the
      * rules, so someone else's test answers 403 whatever the body holds.
      */
     public function authorize(): bool

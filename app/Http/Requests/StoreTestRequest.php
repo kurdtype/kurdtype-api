@@ -7,7 +7,7 @@ use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
-class StartTestRequest extends FormRequest
+class StoreTestRequest extends FormRequest
 {
     /**
      * Determine if the user is authorized to make this request.

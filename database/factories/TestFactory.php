@@ -30,6 +30,17 @@ class TestFactory extends Factory
     }
 
     /**
+     * Indicate that the words were served but nobody has typed yet.
+     */
+    public function ready(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'status' => TestStatus::Ready,
+            'started_at' => null,
+        ]);
+    }
+
+    /**
      * Indicate that the test passed every check at the given speed.
      */
     public function completed(float $wpm = 80.0): static

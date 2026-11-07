@@ -28,6 +28,14 @@ class TestScorer
     public const int LATE_GRACE_SECONDS = 3;
 
     /**
+     * How long before the test ends the result may arrive. The clock starts
+     * when the start request lands, and a slow network can hold that request
+     * back for longer than the finish request. Finishing a little early gains
+     * nothing, because WPM always divides by the full test length.
+     */
+    public const int EARLY_GRACE_SECONDS = 2;
+
+    /**
      * The share of the final text that must be right. Below this the person
      * was not typing the words they were sent.
      */
@@ -74,7 +82,7 @@ class TestScorer
      *
      * @param  list<string>  $words  The words the server sent.
      * @param  list<array{k: string, t: int}>  $keystrokes  The log: `k` is the key, `t` is milliseconds since the start.
-     * @param  int  $elapsedMilliseconds  Server time between starting and finishing.
+     * @param  int  $elapsedMilliseconds  Server time between the first typed character and finishing.
      */
     public function score(array $words, array $keystrokes, int $durationSeconds, int $elapsedMilliseconds): TestScore
     {
@@ -227,7 +235,7 @@ class TestScorer
     {
         return match (true) {
             $elapsedMilliseconds > ($durationSeconds + self::LATE_GRACE_SECONDS) * 1000 => RejectReason::FinishedTooLate,
-            $elapsedMilliseconds < $durationSeconds * 1000 => RejectReason::FinishedTooEarly,
+            $elapsedMilliseconds < ($durationSeconds - self::EARLY_GRACE_SECONDS) * 1000 => RejectReason::FinishedTooEarly,
             $this->isOutOfOrder($times), $this->hasImpossibleBurst($scoredTimes) => RejectReason::ImpossibleTiming,
             $this->doesNotMatch($characters) => RejectReason::WordsMismatch,
             $rawWpm > self::MAX_WPM => RejectReason::WpmTooHigh,

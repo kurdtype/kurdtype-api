@@ -20,8 +20,6 @@ class StartedTestResource extends JsonResource
     {
         return [
             'id' => $this->id,
-            'duration' => $this->duration_s,
-            'words' => $this->words,
             'started_at' => $this->started_at->toIso8601String(),
         ];
     }

@@ -9,5 +9,6 @@ return [
     'method_not_allowed' => 'Method not allowed.',
     'server_error' => 'Server error.',
     'test_already_finished' => 'This test is already finished.',
+    'test_not_started' => 'This test has not started yet.',
 
 ];
