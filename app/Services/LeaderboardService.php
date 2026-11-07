@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\LeaderboardPeriod;
+use App\Events\LeaderboardUpdated;
 use App\Models\Test;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -196,13 +197,17 @@ class LeaderboardService
      * Raise one score and report where it ranks. ZADD with GT never lowers a
      * score, so a worse test or a slow request cannot undo a better one.
      *
+     * With CH it also says whether the score moved. Only a move inside the top
+     * of the board changes what people see, so only that is broadcast, and a
+     * failed broadcast must not cost the user their rank.
+     *
      * @return int The rank on this board, counting from 1.
      */
     private function store(int $duration, LeaderboardPeriod $period, ?string $date, int $userId, float $wpm): int
     {
         $key = $this->key($duration, $date);
 
-        [, $position] = Redis::transaction(function ($redis) use ($key, $period, $userId, $wpm): void {
+        [$changed, $position] = Redis::transaction(function ($redis) use ($key, $period, $userId, $wpm): void {
             $redis->zAdd($key, ['GT', 'CH'], $wpm, (string) $userId);
             $redis->zRevRank($key, (string) $userId);
 
@@ -210,6 +215,10 @@ class LeaderboardService
                 $redis->expire($key, self::DAILY_TTL_SECONDS);
             }
         });
+
+        if ($changed > 0 && $position < self::TOP_SIZE) {
+            rescue(fn () => LeaderboardUpdated::dispatch($duration, $period));
+        }
 
         return $position + 1;
     }

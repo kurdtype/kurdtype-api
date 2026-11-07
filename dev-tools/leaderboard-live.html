@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KurdType live leaderboard (dev only)</title>
+<style>
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    label { margin-right: 1rem; }
+    input { width: 16rem; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+    th, td { border-bottom: 1px solid #ccc; padding: .3rem .5rem; text-align: start; }
+    #status { color: #666; }
+</style>
+</head>
+<body>
+<h1>Live leaderboard (dev only)</h1>
+<p>
+    <label>Reverb key <input id="key" placeholder="REVERB_APP_KEY from .env"></label>
+    <label>Duration
+        <select id="duration"><option>15</option><option selected>30</option><option>60</option><option>120</option></select>
+    </label>
+    <label>Period
+        <select id="period"><option value="all">all</option><option value="daily">daily</option></select>
+    </label>
+    <button id="connect">Connect</button>
+</p>
+<p id="status">Not connected.</p>
+<table>
+    <thead><tr><th>#</th><th>Name</th><th>WPM</th><th>Accuracy</th><th>When</th></tr></thead>
+    <tbody id="rows"></tbody>
+</table>
+
+<script src="https://cdn.jsdelivr.net/npm/pusher-js@8.4.0/dist/web/pusher.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/laravel-echo@2.1.6/dist/echo.iife.js"></script>
+<script>
+    const field = (id) => document.getElementById(id);
+    let echo = null;
+
+    function draw(entries) {
+        field('rows').replaceChildren(...entries.map((entry) => {
+            const row = document.createElement('tr');
+
+            for (const value of [entry.rank, entry.username, entry.wpm, entry.accuracy, entry.achieved_at]) {
+                const cell = document.createElement('td');
+                cell.textContent = value;
+                row.append(cell);
+            }
+
+            return row;
+        }));
+    }
+
+    field('connect').addEventListener('click', async () => {
+        const duration = field('duration').value;
+        const period = field('period').value;
+
+        echo?.disconnect();
+        echo = new window.Echo.default({
+            broadcaster: 'reverb',
+            key: field('key').value,
+            wsHost: 'localhost',
+            wsPort: 8080,
+            forceTLS: false,
+            enabledTransports: ['ws'],
+        });
+
+        const response = await fetch(`http://localhost/api/v1/leaderboard?duration=${duration}&period=${period}`);
+        draw((await response.json()).data);
+        field('status').textContent = `Watching leaderboard.${duration}, ${period}.`;
+
+        echo.channel(`leaderboard.${duration}`).listen('.LeaderboardUpdated', (event) => {
+            if (event.period === period) {
+                draw(event.top);
+                field('status').textContent = `Last update: ${new Date().toLocaleTimeString()}.`;
+            }
+        });
+    });
+</script>
+</body>
+</html>

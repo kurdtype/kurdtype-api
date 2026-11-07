@@ -16,7 +16,10 @@ info:
     - Users can upload their own profile picture (POST /me/avatar).
     - Live leaderboard updates arrive over WebSocket (Laravel Reverb), not REST.
       Channel: `leaderboard.{duration}` (public), event `LeaderboardUpdated`,
-      payload = `LeaderboardEvent` schema below.
+      payload = `LeaderboardEvent` schema below. With Laravel Echo, listen with
+      a leading dot: `.listen('.LeaderboardUpdated', ...)`. A message arrives
+      only when a score changes the top 50 of that duration's board, and each
+      board has its own message, so check `period`.
 servers:
   - url: https://api.kurdtype.online/api/v1
     description: Production
