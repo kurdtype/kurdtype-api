@@ -286,7 +286,7 @@ sudo chown kurdtype:kurdtype /var/www/kurdtype-api
 The repository is private, so the server needs its own key to download it. Create one:
 
 ```bash
-sudo -iu kurdtype ssh-keygen -t ed25519 -N '' -f /home/kurdtype/.ssh/id_ed25519 -C 'kurdtype server'
+sudo -u kurdtype ssh-keygen -t ed25519 -N '' -f /home/kurdtype/.ssh/id_ed25519 -C 'kurdtype server'
 sudo cat /home/kurdtype/.ssh/id_ed25519.pub
 ```
 
@@ -479,6 +479,12 @@ Laravel saves a fast copy of its settings and routes. After this, a change to `.
 php artisan optimize
 ```
 
+The cached settings file holds your secrets, so close that folder to other users on the server. This does not affect the site:
+
+```bash
+sudo chmod o-rwx /var/www/kurdtype-api/bootstrap/cache
+```
+
 **Check it worked.**
 
 ```bash
@@ -609,7 +615,7 @@ sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
 
 ```bash
 sudo certbot certificates 2>/dev/null | grep -E 'Certificate Name|Expiry'
-sudo certbot renew --dry-run 2>&1 | tail -3
+sudo certbot renew --dry-run 2>&1 | tail -4
 systemctl list-timers certbot.timer --no-pager | grep -c certbot.timer
 ```
 
@@ -828,7 +834,7 @@ Run the commands **on your laptop**. Do this before announcing the site, and aga
 | Debug is off | On the server: `sudo -u kurdtype php /var/www/kurdtype-api/artisan about --only=environment \| grep -i debug` | `OFF` |
 | Errors reveal nothing | `curl -s https://api.kurdtype.online/api/v1/nope` | A short JSON `message`, with no file paths |
 | Private files are hidden | The loop in Step 18 | No `200` |
-| Rate limits are active | Run the `otp/request` command from Step 22 four times within a minute. This sends you 3 real codes | The 4th answers `429` |
+| Rate limits are active | Run the `otp/request` command from Step 22 four times within a minute, adding `-s -o /dev/null -w '%{http_code}\n'` so you can see each status. This sends you 3 real codes | The 4th prints `429` |
 | CORS allows the real site | `curl -sI -H 'Origin: https://kurdtype.online' https://api.kurdtype.online/api/v1/ping \| grep -i allow-origin` | `https://kurdtype.online` |
 | CORS shuts out localhost | The same command with `Origin: http://localhost:5173` | Still `https://kurdtype.online`. See the note below |
 | Health checks answer | `curl -s -o /dev/null -w '%{http_code}\n' https://api.kurdtype.online/up` and `/api/v1/ping` | `200` |
@@ -841,6 +847,24 @@ Run the commands **on your laptop**. Do this before announcing the site, and aga
 
 ---
 
+### Step 24: Check that a reboot brings everything back
+
+This is the one test that could not be rehearsed in a container, so do it now, before real people depend on the site:
+
+```bash
+sudo reboot
+```
+
+Wait a minute and log in again, then run:
+
+```bash
+systemctl is-active nginx php8.5-fpm mysql redis-server supervisor
+sudo supervisorctl status
+curl -s https://api.kurdtype.online/api/v1/ping; echo
+```
+
+**Check it worked.** The first command prints `active` five times, every line of the second says `RUNNING`, and the third prints `{"status":"ok"}`. Then repeat the WebSocket check from Step 19. If something is down, fix it now: it would stay down after any future restart.
+
 ## Everyday work
 
 ### Deploy new code
@@ -851,7 +875,11 @@ Merge your pull request into `main`, then log in to the server and run:
 sudo -u kurdtype /var/www/kurdtype-api/deploy/deploy.sh
 ```
 
-It stops at the first error, and it is safe to run again once you have fixed the problem. The last line is `==> Deployed` and the commit ID. Then check:
+It stops at the first error, and it is safe to run again once you have fixed the problem. The last line is `==> Deployed` and the commit ID.
+
+If it stops partway, the site may already be running the new code on the old database, for example after a failed migration. Don't try to go back. Read the error, merge a fix into `main`, and run the script again. If the site is broken while you work on it, put it in maintenance mode with `sudo -u kurdtype php /var/www/kurdtype-api/artisan down`, and bring it back with `artisan up`.
+
+After a successful run, check:
 
 ```bash
 curl -s https://api.kurdtype.online/api/v1/ping; echo
