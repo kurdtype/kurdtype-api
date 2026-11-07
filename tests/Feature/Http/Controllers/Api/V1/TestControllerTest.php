@@ -285,7 +285,7 @@ it('finishes a correct test and checks the WPM math, spaces included', function 
         'correct_chars' => 220,
         'incorrect_chars' => 0,
         'is_personal_best' => true,
-        'rank' => null,
+        'rank' => 1,
         'reject_reason' => null,
         'finished_at' => '2026-11-05T12:00:30+00:00',
     ]]);

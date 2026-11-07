@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
 use App\Http\Controllers\Api\V1\Auth\RequestOtpController;
 use App\Http\Controllers\Api\V1\Auth\VerifyOtpController;
+use App\Http\Controllers\Api\V1\LeaderboardController;
 use App\Http\Controllers\Api\V1\MeController;
 use App\Http\Controllers\Api\V1\MeStatsController;
 use App\Http\Controllers\Api\V1\MeTestController;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function (): void {
     Route::get('ping', PingController::class)->name('ping');
     Route::get('words', WordController::class)->name('words.index');
+    Route::get('leaderboard', LeaderboardController::class)->name('leaderboard');
 
     Route::post('auth/otp/request', RequestOtpController::class)
         ->middleware('throttle:otp-request')

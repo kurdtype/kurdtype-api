@@ -62,6 +62,12 @@ class Test extends Model
     public bool $isPersonalBest = false;
 
     /**
+     * The user's all-time rank at this test's length, set when the test
+     * finishes. Null outside the top 50, and always null in history.
+     */
+    public ?int $leaderboardRank = null;
+
+    /**
      * Get the attributes that should be cast.
      *
      * @return array<string, string>

@@ -17,6 +17,7 @@ return [
     'between' => [
         'numeric' => 'خانەی :attribute دەبێت لە نێوان :min و :max بێت.',
     ],
+    'enum' => 'بەهای :attribute هەڵەیە.',
     'in' => 'بەهای :attribute هەڵەیە.',
     'integer' => 'خانەی :attribute دەبێت ژمارەی تەواو بێت.',
     'list' => 'خانەی :attribute دەبێت لیستێک بێت.',
@@ -52,6 +53,7 @@ return [
         'username' => 'ناوی بەکارهێنەر',
         'count' => 'ژمارەی وشەکان',
         'duration' => 'ماوە',
+        'period' => 'سەردەم',
         'page' => 'پەڕە',
         'keystrokes' => 'لێدانی کلیلەکان',
         'keystrokes.*' => 'لێدانی کلیل',

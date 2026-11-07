@@ -1,6 +1,12 @@
 <?php
 
+use App\Models\Test;
+use App\Models\User;
+use App\Services\LeaderboardService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 pest()->extend(TestCase::class)->use(LazilyRefreshDatabase::class)->in('Feature');
@@ -38,4 +44,31 @@ function robotKeystrokes(string $text, int $gapMilliseconds = 100): array
         mb_str_split($text),
         array_keys(mb_str_split($text)),
     );
+}
+
+/**
+ * Take a whole test through the API. Each word is 4 letters and a space, so 10
+ * words in 15 seconds is 40 WPM.
+ */
+function takeTest(User $user, int $wordCount = 10, string $startedAt = '2026-11-05 12:00:00', int $duration = 15): TestResponse
+{
+    Carbon::setTestNow($startedAt);
+    $test = Test::factory()->for($user)->create(['duration_s' => $duration, 'words' => array_fill(0, $wordCount + 1, 'کتێب')]);
+    Carbon::setTestNow(Carbon::parse($startedAt)->addSeconds($duration));
+    Sanctum::actingAs($user);
+
+    return test()->postJson("/api/v1/tests/{$test->id}/finish", [
+        'keystrokes' => humanKeystrokes(str_repeat('کتێب ', $wordCount), $duration),
+    ]);
+}
+
+/**
+ * Put a user on the boards with a completed test, without going through the API.
+ */
+function rankUser(User $user, float $wpm, int $duration = 15, string $finishedAt = '2026-11-05 12:00:00'): Test
+{
+    $test = Test::factory()->for($user)->completed($wpm)->create(['duration_s' => $duration, 'finished_at' => $finishedAt]);
+    app(LeaderboardService::class)->record($test);
+
+    return $test;
 }

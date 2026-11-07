@@ -27,6 +27,8 @@
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="REDIS_DB" value="15"/>
+        <env name="REDIS_PREFIX" value="kurdtype-testing-"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="OTPIQ_API_KEY" value="test-key"/>
         <env name="PULSE_ENABLED" value="false"/>

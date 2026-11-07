@@ -462,8 +462,12 @@ paths:
       summary: Top 50 for one duration and period
       description: |
         Load this once when the page opens, then listen on the WebSocket channel
-        `leaderboard.{duration}` for live updates. If a token is sent, `me` holds
-        the caller's own rank.
+        `leaderboard.{duration}` for live updates. If a valid token is sent, `me`
+        holds the caller's own row, even outside the top 50. `me` is null for a
+        guest, for a token that is not valid, and for someone not on this board.
+
+        A `daily` board covers one day, midnight to midnight in Asia/Baghdad.
+        People join a board once they have a username.
       parameters:
         - in: query
           name: duration
@@ -645,7 +649,7 @@ components:
         is_personal_best: { type: boolean, example: true }
         rank:
           type: [integer, 'null']
-          description: All-time rank for this duration; null if outside the top 50 or rejected.
+          description: All-time rank for this duration, returned by `/finish`. Null if outside the top 50 or rejected, and always null in `/me/tests`.
           example: 4
         reject_reason: { type: [string, 'null'], example: null }
         finished_at: { type: string, format: date-time }

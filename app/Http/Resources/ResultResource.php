@@ -14,8 +14,6 @@ class ResultResource extends JsonResource
     /**
      * Transform the resource into an array.
      *
-     * `rank` stays null until the leaderboard exists in Phase 3.
-     *
      * @return array<string, mixed>
      */
     public function toArray(Request $request): array
@@ -30,7 +28,7 @@ class ResultResource extends JsonResource
             'correct_chars' => $this->correct_chars,
             'incorrect_chars' => $this->incorrect_chars,
             'is_personal_best' => $this->isPersonalBest,
-            'rank' => null,
+            'rank' => $this->leaderboardRank,
             'reject_reason' => $this->reject_reason?->message(),
             'finished_at' => $this->finished_at->toIso8601String(),
         ];
