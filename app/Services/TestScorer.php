@@ -81,7 +81,8 @@ class TestScorer
 
     /**
      * A test with no key pressed in this many seconds before its end is
-     * rejected as AFK, like Monkeytype's last five seconds of key counts.
+     * rejected as AFK. Monkeytype's last five seconds count only typed text,
+     * but here Backspace counts too, because the person is clearly present.
      */
     public const int AFK_SECONDS = 5;
 

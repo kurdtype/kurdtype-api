@@ -32,7 +32,9 @@ Route::prefix('v1')->group(function (): void {
         Route::post('auth/logout', LogoutController::class)->name('auth.logout');
         Route::get('me', [MeController::class, 'show'])->name('me.show');
         Route::patch('me', [MeController::class, 'update'])->name('me.update');
-        Route::post('me/avatar', [MeAvatarController::class, 'store'])->name('me.avatar.store');
+        Route::post('me/avatar', [MeAvatarController::class, 'store'])
+            ->middleware('throttle:avatar-upload')
+            ->name('me.avatar.store');
         Route::delete('me/avatar', [MeAvatarController::class, 'destroy'])->name('me.avatar.destroy');
         Route::put('me/settings', MeSettingsController::class)->name('me.settings');
         Route::get('me/stats', MeStatsController::class)->name('me.stats');

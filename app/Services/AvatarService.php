@@ -26,8 +26,9 @@ class AvatarService
 
     /**
      * The most pixels an upload may have. A small file can claim a huge
-     * picture, and decoding takes 4 bytes a pixel whatever the file size, so
-     * this is checked from the header first: 20 million pixels is 80 MB.
+     * picture, and decoding costs memory whatever the file size, so this is
+     * checked from the header first. GD allocates outside PHP's memory limit,
+     * and a decode at this size can use about 200 MB, so uploads are throttled.
      */
     public const int MAX_PIXELS = 20_000_000;
 

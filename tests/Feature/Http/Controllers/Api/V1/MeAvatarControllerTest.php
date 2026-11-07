@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 
@@ -297,4 +298,15 @@ it('answers 204 when there is no picture to remove', function () {
 
 it('answers 401 when a guest removes a picture', function () {
     $this->deleteJson('/api/v1/me/avatar')->assertUnauthorized();
+});
+
+it('allows 5 uploads a minute per user and answers 429 after that', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00');
+    Sanctum::actingAs(User::factory()->create());
+
+    foreach (range(1, 5) as $attempt) {
+        $this->postJson('/api/v1/me/avatar')->assertUnprocessable();
+    }
+
+    $this->postJson('/api/v1/me/avatar')->assertTooManyRequests()->assertHeader('Retry-After');
 });
