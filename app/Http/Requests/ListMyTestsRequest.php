@@ -26,6 +26,7 @@ class ListMyTestsRequest extends FormRequest
     {
         return [
             'duration' => ['sometimes', 'integer', Rule::in(Test::DURATIONS)],
+            'page' => ['sometimes', 'integer', 'min:1'],
         ];
     }
 }

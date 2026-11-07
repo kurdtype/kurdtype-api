@@ -11,7 +11,7 @@ use Laravel\Sanctum\Sanctum;
 
 /**
  * Start a test at noon for a logged-in user, then move the clock to the moment
- * they send the result. No test here reads the real time.
+ * they send the result, so that no time check reads the real time.
  *
  * @param  array<string, mixed>  $attributes
  */
@@ -174,6 +174,18 @@ it('answers 409 when the test to start is already finished', function () {
 
     $response->assertConflict()->assertExactJson(['message' => 'This test is already finished.']);
     expect($test->refresh()->started_at->toDateTimeString())->toBe('2026-11-05 12:00:00');
+});
+
+it('allows 60 new tests a minute per user and answers 429 after that', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00');
+    Word::factory()->create();
+    Sanctum::actingAs(User::factory()->create());
+
+    foreach (range(1, 60) as $attempt) {
+        $this->postJson('/api/v1/tests', ['duration' => 15])->assertCreated();
+    }
+
+    $this->postJson('/api/v1/tests', ['duration' => 15])->assertTooManyRequests()->assertHeader('Retry-After');
 });
 
 it('allows 30 starts a minute per user and answers 429 after that', function () {
@@ -437,6 +449,7 @@ it('answers 422 for a bad keystroke log and leaves the test open', function (arr
 })->with(fn (): array => [
     'missing' => [[], 'keystrokes'],
     'not a list' => [['keystrokes' => 'ئاو'], 'keystrokes'],
+    'a string of spaces' => [['keystrokes' => '   '], 'keystrokes'],
     'an object' => [['keystrokes' => ['a' => ['k' => 'ئ', 't' => 1]]], 'keystrokes'],
     'too many' => [['keystrokes' => array_fill(0, 5001, ['k' => 'ئ', 't' => 1])], 'keystrokes'],
     'an item that is not a keystroke' => [['keystrokes' => ['ئ']], 'keystrokes.0'],

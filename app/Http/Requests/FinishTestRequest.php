@@ -27,6 +27,17 @@ class FinishTestRequest extends FormRequest
     }
 
     /**
+     * Refuse any text in place of the list. Laravel skips the `list` rule for a
+     * string of spaces, so it would otherwise reach the scorer as a string.
+     */
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('keystrokes'))) {
+            $this->merge(['keystrokes' => null]);
+        }
+    }
+
+    /**
      * Get the validation rules that apply to the request.
      *
      * The list uses `present` rather than `required` for two reasons. Someone

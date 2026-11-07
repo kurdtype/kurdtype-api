@@ -23,7 +23,7 @@ it('matches the worked example in the plan: 220 correct characters in 30 seconds
         ->and($score->wpm)->toBe(88.0);
 });
 
-it('rebuilds the text through Backspace but still counts the wrong key', function () {
+it('rebuilds the text through Backspace, drops the erased letter from raw WPM and still counts the wrong key', function () {
     $keystrokes = [
         ['k' => 'ئ', 't' => 100],
         ['k' => 'ب', 't' => 200],
@@ -37,11 +37,11 @@ it('rebuilds the text through Backspace but still counts the wrong key', functio
     expect($score->correctChars)->toBe(3)
         ->and($score->incorrectChars)->toBe(0)
         ->and($score->wpm)->toBe(2.4)
-        ->and($score->rawWpm)->toBe(3.2)
+        ->and($score->rawWpm)->toBe(2.4)
         ->and($score->accuracy)->toBe(75.0);
 });
 
-it('lets Backspace go back into the previous word', function () {
+it('lets Backspace go back into a wrong previous word', function () {
     $keystrokes = [
         ['k' => 'ئ', 't' => 100],
         ['k' => 'ا', 't' => 200],
@@ -59,6 +59,61 @@ it('lets Backspace go back into the previous word', function () {
         ->and($score->missedChars)->toBe(0);
 });
 
+it('does not let Backspace go back into a right previous word', function () {
+    $keystrokes = [
+        ['k' => 'ئ', 't' => 100],
+        ['k' => 'ا', 't' => 200],
+        ['k' => 'و', 't' => 300],
+        ['k' => ' ', 't' => 400],
+        ['k' => 'Backspace', 't' => 500],
+        ['k' => 'ن', 't' => 600],
+    ];
+
+    $score = (new TestScorer)->score(['ئاو', 'نان'], $keystrokes, 15, 15000);
+
+    expect($score->correctChars)->toBe(5)
+        ->and($score->extraChars)->toBe(0)
+        ->and($score->incorrectChars)->toBe(0);
+});
+
+it('does not crash on Backspace past the last served word', function () {
+    $keystrokes = [...humanKeystrokes('ئاو ک ن '), ['k' => 'Backspace', 't' => 14900]];
+
+    $score = (new TestScorer)->score(['ئاو'], $keystrokes, 15, 15000);
+
+    expect($score->correctChars)->toBe(4)
+        ->and($score->extraChars)->toBe(3);
+});
+
+it('stops taking letters 20 past the end of a word and its space', function () {
+    $score = (new TestScorer)->score(['ا'], humanKeystrokes(str_repeat('ب', 23)), 15, 15000);
+
+    expect($score->extraChars)->toBe(21);
+});
+
+it('treats other kinds of space as the space bar', function () {
+    $keystrokes = humanKeystrokes("ئاو\u{00A0}نان");
+
+    $score = (new TestScorer)->score(['ئاو', 'نان'], $keystrokes, 15, 15000);
+
+    expect($score->correctChars)->toBe(7)
+        ->and($score->accuracy)->toBe(100.0);
+});
+
+it('rounds an exact half the way Monkeytype does', function () {
+    $text = str_repeat('ا ', 29).str_repeat('اا ', 247).'ا';
+
+    $score = (new TestScorer)->score(array_fill(0, 300, 'ب'), humanKeystrokes($text), 15, 15000);
+
+    expect($score->accuracy)->toBe(3.63);
+});
+
+it('rejects a test that earned no characters even when half of it matches', function () {
+    $score = (new TestScorer)->score(['ئاو', 'نان'], humanKeystrokes('ئان '), 15, 15000);
+
+    expect($score->rejectReason)->toBe(RejectReason::WordsMismatch);
+});
+
 it('ignores Backspace when there is nothing to erase', function () {
     $keystrokes = [
         ['k' => 'Backspace', 't' => 100],
@@ -74,32 +129,63 @@ it('ignores Backspace when there is nothing to erase', function () {
 it('does not let a typo in one word shift the words after it', function () {
     $score = (new TestScorer)->score(['ئاو', 'نان'], humanKeystrokes('ئبو نان'), 15, 15000);
 
-    expect($score->correctChars)->toBe(5)
-        ->and($score->incorrectChars)->toBe(2)
-        ->and($score->accuracy)->toBe(71.43);
+    expect($score->correctChars)->toBe(3)
+        ->and($score->incorrectChars)->toBe(1)
+        ->and($score->extraChars)->toBe(1)
+        ->and($score->accuracy)->toBe(85.71);
 });
+
+it('gives a word with a typo no WPM but counts its letters in raw WPM', function () {
+    $score = (new TestScorer)->score(['کتێب', 'ئاو'], humanKeystrokes('کتێن ئاو '), 15, 15000);
+
+    expect($score->correctChars)->toBe(4)
+        ->and($score->incorrectChars)->toBe(1)
+        ->and($score->extraChars)->toBe(1)
+        ->and($score->wpm)->toBe(3.2)
+        ->and($score->rawWpm)->toBe(7.2);
+});
+
+it('counts the unfinished last word only if it is right so far', function (string $text, int $correctCharacters) {
+    $score = (new TestScorer)->score(['ئاو', 'کتێب'], humanKeystrokes($text), 15, 15000);
+
+    expect($score->correctChars)->toBe($correctCharacters);
+})->with([
+    'right so far' => ['ئاو کت', 6],
+    'a typo in it' => ['ئاو کب', 4],
+    'longer than the word' => ['ئاو کتێبب', 4],
+]);
 
 it('counts missed and extra letters but not the letters of the unfinished last word', function () {
     $score = (new TestScorer)->score(['کتێب', 'ئاو', 'نان'], humanKeystrokes('کت ئاوو نا'), 15, 15000);
 
-    expect($score->correctChars)->toBe(7)
+    expect($score->correctChars)->toBe(2)
         ->and($score->incorrectChars)->toBe(2)
         ->and($score->extraChars)->toBe(1)
-        ->and($score->missedChars)->toBe(2);
+        ->and($score->missedChars)->toBe(2)
+        ->and($score->rawWpm)->toBe(8.0);
 });
 
-it('does not count a space as right after a wrong word of the right length', function () {
+it('counts a space as a correct press after a wrong word of the right length', function () {
     $score = (new TestScorer)->score(['ئاو', 'نان'], humanKeystrokes('بدر '), 15, 15000);
 
-    expect($score->accuracy)->toBe(0.0);
+    expect($score->accuracy)->toBe(25.0);
 });
 
-it('counts a space on an empty word as a wrong key that changes nothing', function () {
+it('counts a space as a wrong press after a word of the wrong length', function (string $text, float $accuracy) {
+    $score = (new TestScorer)->score(['ئاو', 'نان'], humanKeystrokes($text), 15, 15000);
+
+    expect($score->accuracy)->toBe($accuracy);
+})->with([
+    'too short' => ['ئا ', 66.67],
+    'too long' => ['ئاوو ', 60.0],
+]);
+
+it('ignores a space on an empty word', function () {
     $score = (new TestScorer)->score(['ئاو'], humanKeystrokes('  ئاو'), 15, 15000);
 
     expect($score->correctChars)->toBe(3)
-        ->and($score->rawWpm)->toBe(4.0)
-        ->and($score->accuracy)->toBe(60.0);
+        ->and($score->rawWpm)->toBe(2.4)
+        ->and($score->accuracy)->toBe(100.0);
 });
 
 it('counts letters typed past the last served word as extra', function () {
@@ -193,7 +279,7 @@ it('allows 300 WPM and rejects anything above it', function (int $repeats, float
 ]);
 
 it('rejects raw WPM above the limit even when WPM is below it', function () {
-    $text = str_repeat('کتێب ', 50).str_repeat('x', 150);
+    $text = str_repeat('کتێب ', 50).str_repeat('x ', 75);
 
     $score = (new TestScorer)->score(array_fill(0, 50, 'کتێب'), humanKeystrokes($text), 15, 15000);
 
@@ -225,6 +311,24 @@ it('rejects keys arriving faster than fingers can move', function (int $firstGap
     'nearly all at the same moment' => [0, 1],
     'machine speed with a little jitter' => [3, 4],
 ]);
+
+it('does not treat Ctrl+Backspace as impossible speed', function () {
+    $typo = array_map(fn (int $index): array => ['k' => $index % 2 === 0 ? 'ب' : 'ن', 't' => $index * 60], range(0, 13));
+    $erased = array_fill(0, 14, ['k' => 'Backspace', 't' => 840]);
+    $rest = array_map(fn (array $keystroke): array => [...$keystroke, 't' => $keystroke['t'] + 1000], humanKeystrokes(str_repeat('کتێب ', 20), 10));
+
+    $score = (new TestScorer)->score(array_fill(0, 20, 'کتێب'), [...$typo, ...$erased, ...$rest], 15, 15000);
+
+    expect($score->rejectReason)->toBeNull();
+});
+
+it('does not treat a held key as impossible speed', function () {
+    $held = array_map(fn (int $index): array => ['k' => 'ب', 't' => 10000 + $index * 20], range(0, 29));
+
+    $score = (new TestScorer)->score(array_fill(0, 21, 'کتێب'), [...humanKeystrokes(str_repeat('کتێب ', 20), 10), ...$held], 15, 15000);
+
+    expect($score->rejectReason)->toBeNull();
+});
 
 it('rejects a burst inside an otherwise believable log', function () {
     $keystrokes = humanKeystrokes(str_repeat('کتێب ', 10));

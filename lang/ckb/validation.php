@@ -51,6 +51,7 @@ return [
         'username' => 'ناوی بەکارهێنەر',
         'count' => 'ژمارەی وشەکان',
         'duration' => 'ماوە',
+        'page' => 'پەڕە',
         'keystrokes' => 'لێدانی کلیلەکان',
         'keystrokes.*' => 'لێدانی کلیل',
         'keystrokes.*.k' => 'کلیل',

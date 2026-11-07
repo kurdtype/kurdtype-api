@@ -29,7 +29,9 @@ Route::prefix('v1')->group(function (): void {
         Route::get('me/stats', MeStatsController::class)->name('me.stats');
         Route::get('me/tests', MeTestController::class)->name('me.tests');
 
-        Route::post('tests', [TestController::class, 'store'])->name('tests.store');
+        Route::post('tests', [TestController::class, 'store'])
+            ->middleware('throttle:test-create')
+            ->name('tests.store');
         Route::post('tests/{test}/start', [TestController::class, 'start'])
             ->middleware('throttle:test-start')
             ->can('start', 'test')

@@ -339,6 +339,7 @@ paths:
                         example: [ماڵ, کوردستان, ئاو, نان, شار]
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /tests/{id}/start:
     post:
@@ -374,9 +375,13 @@ paths:
                       id: { type: string, description: ULID, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
                       started_at: { type: string, format: date-time }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { description: Test belongs to someone else }
-        '404': { description: Test not found }
-        '409': { description: Test already finished }
+        '403': { $ref: '#/components/responses/TestForbidden' }
+        '404': { $ref: '#/components/responses/TestNotFound' }
+        '409':
+          description: Test already finished
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /tests/{id}/finish:
@@ -390,6 +395,14 @@ paths:
         `status: rejected` back; it never reaches the leaderboard. The server
         times the test from `POST /tests/{id}/start`, and the result may arrive
         from 2 seconds before the test length to 3 seconds after it.
+
+        Scoring follows Monkeytype at its default settings. The typing screen
+        must behave the same way:
+
+        - A space on an empty word does nothing.
+        - Backspace on an empty word goes back only if the previous word is wrong.
+        - A word takes at most 20 letters past its end and its space.
+        - A test that earns no correct characters is rejected.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -418,9 +431,13 @@ paths:
                 properties:
                   data: { $ref: '#/components/schemas/Result' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { description: Test belongs to someone else }
-        '404': { description: Test not found }
-        '409': { description: Test already finished, or its clock was never started }
+        '403': { $ref: '#/components/responses/TestForbidden' }
+        '404': { $ref: '#/components/responses/TestNotFound' }
+        '409':
+          description: Test already finished, or its clock was never started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -560,13 +577,21 @@ components:
     Keystroke:
       type: object
       required: [k, t]
+      additionalProperties: false
       properties:
         k:
           type: string
-          description: The `event.key` value, e.g. "ڕ", " " or "Backspace".
+          maxLength: 32
+          description: |
+            What the input accepted: one character, or "Backspace". Take the
+            character from the `beforeinput` event, so it works on any keyboard.
+            Send one entry per character, including held keys, and one
+            "Backspace" per letter that Ctrl+Backspace removes. Do not send keys
+            that changed nothing, such as Ctrl+A.
           example: ڕ
         t:
           type: integer
+          minimum: 0
           description: Milliseconds since the first typed character, so that key has 0.
           example: 1840
 
@@ -576,11 +601,26 @@ components:
         id: { type: string, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
         duration: { $ref: '#/components/schemas/Duration' }
         status: { type: string, enum: [completed, rejected] }
-        wpm: { type: number, example: 87.4 }
-        raw_wpm: { type: number, example: 91.2 }
-        accuracy: { type: number, description: Percent, example: 96.1 }
-        correct_chars: { type: integer, example: 437 }
-        incorrect_chars: { type: integer, example: 12 }
+        wpm:
+          type: number
+          description: "`correct_chars` / 5 / minutes, using the full test length."
+          example: 87.4
+        raw_wpm:
+          type: number
+          description: Every character left in the final text, right or wrong, / 5 / minutes. Erased letters do not count.
+          example: 91.2
+        accuracy:
+          type: number
+          description: Percent of letter and space presses that were correct. Backspace is not a press, so a fixed typo still lowers it.
+          example: 96.1
+        correct_chars:
+          type: integer
+          description: Characters of fully correct words and their spaces, plus the unfinished last word if it is right so far.
+          example: 437
+        incorrect_chars:
+          type: integer
+          description: Wrong characters in the final text. Most letters past the end of a word count as extra instead, which is not returned.
+          example: 12
         is_personal_best: { type: boolean, example: true }
         rank:
           type: [integer, 'null']
@@ -659,6 +699,16 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { message: Unauthenticated. }
+    TestForbidden:
+      description: Test belongs to someone else
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TestNotFound:
+      description: Test not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     ValidationError:
       description: Validation failed
       content:

@@ -128,6 +128,19 @@ it('answers 422 for a duration outside the contract', function (mixed $duration)
     $response->assertUnprocessable()->assertJsonValidationErrors(['duration']);
 })->with(['not an allowed length' => [7], 'text' => ['long']]);
 
+it('answers 422 for a page outside the contract', function (string $language, string $page, string $message) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', $language)->getJson("/api/v1/me/tests?page={$page}");
+
+    $response->assertUnprocessable()->assertJsonPath('errors.page', [$message]);
+})->with([
+    'zero' => ['en', '0', 'The page field must be at least 1.'],
+    'negative' => ['en', '-1', 'The page field must be at least 1.'],
+    'text' => ['en', 'abc', 'The page field must be an integer.'],
+    'Kurdish' => ['', '0', 'خانەی پەڕە نابێت لە 1 کەمتر بێت.'],
+]);
+
 it('explains a bad duration in both languages', function (string $language, string $message) {
     Sanctum::actingAs(User::factory()->create());
 
