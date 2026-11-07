@@ -19,10 +19,15 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => [
-        'http://localhost:5173',
-        'https://kurdtype.online',
-    ],
+    /*
+    | A comma-separated list. Production sets CORS_ALLOWED_ORIGINS to the real
+    | site alone, so the local dev server stops being allowed there.
+    */
+
+    'allowed_origins' => array_values(array_filter(array_map(
+        trim(...),
+        explode(',', (string) env('CORS_ALLOWED_ORIGINS', 'http://localhost:5173,https://kurdtype.online')),
+    ))),
 
     'allowed_origins_patterns' => [],
 
