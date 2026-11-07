@@ -23,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend(SetRequestLocale::class);
+        $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_FOR);
         $middleware->redirectGuestsTo(fn () => null);
         $middleware->trimStrings(except: [
             fn (Request $request): bool => $request->is('api/v1/tests/*/finish'),
