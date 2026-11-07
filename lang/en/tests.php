@@ -9,6 +9,7 @@ return [
         'wpm_too_high' => 'This speed is faster than a person can type.',
         'robotic_timing' => 'The keystrokes look automated.',
         'impossible_timing' => 'The keystroke times are not possible.',
+        'afk' => 'No key was pressed in the last seconds of the test.',
     ],
 
 ];

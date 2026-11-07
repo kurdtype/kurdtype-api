@@ -61,8 +61,11 @@ it('explains a bad count in Kurdish by default', function () {
         ->assertJsonPath('errors.count', ['خانەی ژمارەی وشەکان دەبێت لە نێوان 10 و 300 بێت.']);
 });
 
-it('answers 500 rather than hang when no words have been seeded', function () {
-    $response = $this->getJson('/api/v1/words');
+it('answers 503 rather than hang when no words have been seeded', function (string $language, string $message) {
+    $response = $this->withHeader('Accept-Language', $language)->getJson('/api/v1/words');
 
-    $response->assertInternalServerError();
-});
+    $response->assertServiceUnavailable()->assertExactJson(['message' => $message]);
+})->with([
+    'English' => ['en', 'No words are available right now. Please try again later.'],
+    'Kurdish by default' => ['', 'لە ئێستادا هیچ وشەیەک بەردەست نییە. تکایە دواتر هەوڵ بدەرەوە.'],
+]);
