@@ -40,3 +40,10 @@ it('answers a body over PHP\'s limit in the requested language', function (strin
     'Kurdish' => ['ckb', 'ئەم داواکارییە زۆر گەورەیە.'],
     'English' => ['en', 'This request is too large.'],
 ]);
+
+it('keeps the views folder, because artisan optimize fails without it', function () {
+    $this->artisan('view:cache')->assertSuccessful();
+    $this->artisan('view:clear')->assertSuccessful();
+
+    expect(resource_path('views/.gitkeep'))->toBeFile();
+});
