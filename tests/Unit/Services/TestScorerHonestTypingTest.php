@@ -9,14 +9,15 @@ use App\Services\TestScorer;
  * Gaps are log-normal, which is how measured inter-key times fall, with a fixed
  * speed for each pair of letters, a slower key at the start of a word, and the
  * short gaps of rolling over the keys. Mistakes are fixed with Backspace or
- * Ctrl+Backspace, or left in. Some words have a pause or a held key.
+ * Ctrl+Backspace, or left in. Some words have a pause or a held key. `twoLetter`
+ * is the share of letters typed on a key that sends two letters at one time.
  *
  * `clock` is the step of the times that reach the server: 1ms is a plain
- * browser, 8ms a 125Hz USB keyboard, and 16.67ms a browser that rounds its
- * timers to a screen frame.
+ * browser, 8ms a 125Hz USB keyboard, 16ms a browser or system that rounds time
+ * to a screen frame, and 33ms a coarser one still.
  *
  * @param  list<string>  $words
- * @param  array{wpm: int, spread: float, typos: float, pauses: float, held: float, clock: float}  $typist
+ * @param  array{wpm: int, spread: float, typos: float, pauses: float, held: float, twoLetter: float, clock: float}  $typist
  * @return list<array{k: string, t: int}>
  */
 function honestTypingLog(array $words, int $durationSeconds, array $typist): array
@@ -44,8 +45,13 @@ function honestTypingLog(array $words, int $durationSeconds, array $typist): arr
 
     foreach ($words as $word) {
         $letters = mb_str_split($word);
+        $sharedKeyIndex = null;
 
         foreach ($letters as $index => $letter) {
+            if ($index === $sharedKeyIndex) {
+                continue;
+            }
+
             if ($random() < $typist['typos']) {
                 $wrong = $wrongLetters[mt_rand(0, 4)];
                 $wait($previous, $wrong);
@@ -70,6 +76,12 @@ function honestTypingLog(array $words, int $durationSeconds, array $typist): arr
             $wait($previous, $letter);
             $press($letter);
             $previous = $letter;
+
+            if (isset($letters[$index + 1]) && $random() < $typist['twoLetter']) {
+                $sharedKeyIndex = $index + 1;
+                $press($letters[$sharedKeyIndex]);
+                $previous = $letters[$sharedKeyIndex];
+            }
         }
 
         if ($random() < $typist['held']) {
@@ -109,20 +121,19 @@ function honestTypingLog(array $words, int $durationSeconds, array $typist): arr
  * Every kind of typist at one level of care. Variation shrinks as speed rises:
  * nobody averages 280 WPM with gaps as uneven as someone at 60.
  *
- * @param  list<int>  $durations
  * @param  list<float>  $clocks
- * @return list<array{duration: int, typist: array{wpm: int, spread: float, typos: float, pauses: float, held: float, clock: float}}>
+ * @return list<array{duration: int, typist: array{wpm: int, spread: float, typos: float, pauses: float, held: float, twoLetter: float, clock: float}}>
  */
-function honestTypists(float $typos, array $durations = [15, 60], array $clocks = [1, 8]): array
+function honestTypists(float $typos, array $clocks = [1, 8, 16]): array
 {
     $typists = [];
 
     foreach ([20, 40, 60, 80, 100, 130, 160, 200, 240, 280] as $wpm) {
-        foreach ($durations as $duration) {
+        foreach ([15, 30, 60, 120] as $duration) {
             foreach ($clocks as $clock) {
                 foreach ($wpm >= 200 ? [0.2, 0.3] : [0.25, 0.35, 0.5] as $spread) {
                     $typists[] = ['duration' => $duration, 'typist' => [
-                        'wpm' => $wpm, 'spread' => $spread, 'typos' => $typos, 'pauses' => 0.02, 'held' => 0.01, 'clock' => $clock,
+                        'wpm' => $wpm, 'spread' => $spread, 'typos' => $typos, 'pauses' => 0.02, 'held' => 0.01, 'twoLetter' => 0.02, 'clock' => $clock,
                     ]];
                 }
             }
@@ -144,11 +155,18 @@ function honestTestWords(int $count): array
     return array_map(fn (): string => $words[mt_rand(0, count($words) - 1)], range(1, $count));
 }
 
-it('never rejects a careful person, whatever their speed', function (int $seed, float $typos) {
+/**
+ * Run a set of typists and list every rejection.
+ *
+ * @param  list<array{duration: int, typist: array<string, int|float>}>  $typists
+ * @return list<array{0: string, 1: int, 2: array<string, int|float>}>
+ */
+function honestRejections(array $typists, int $seed): array
+{
     $scorer = new TestScorer;
     $rejected = [];
 
-    foreach (honestTypists($typos) as $index => ['duration' => $duration, 'typist' => $typist]) {
+    foreach ($typists as $index => ['duration' => $duration, 'typist' => $typist]) {
         mt_srand($seed * 1000 + $index);
         $words = honestTestWords($duration * 5);
 
@@ -159,18 +177,34 @@ it('never rejects a careful person, whatever their speed', function (int $seed, 
         }
     }
 
-    expect($rejected)->toBe([]);
+    return $rejected;
+}
+
+it('never rejects a careful person on a fine clock, whatever their speed', function (int $seed, float $typos) {
+    expect(honestRejections(honestTypists($typos, [1, 8]), $seed))->toBe([]);
 })->with([
     'almost no mistakes' => [1, 0.005],
     'a mistake in fifty keys' => [2, 0.02],
     'a mistake in twenty keys' => [3, 0.05],
 ]);
 
+it('rejects very few careful people on a coarse clock, even with two-letter keys', function (int $clock, float $worstShare) {
+    $typists = honestTypists(0.02, [$clock]);
+
+    $rejections = [...honestRejections($typists, 1), ...honestRejections($typists, 2)];
+
+    expect(count($rejections) / (2 * count($typists)))->toBeLessThanOrEqual($worstShare)
+        ->and(array_filter($rejections, fn (array $rejection): bool => $rejection[0] === RejectReason::RoboticTiming->value))->toBe([]);
+})->with([
+    'a 16ms clock' => [16, 0.01],
+    'a 33ms clock' => [33, 0.05],
+]);
+
 it('at worst calls a very sloppy person a mismatch', function (int $seed) {
     $scorer = new TestScorer;
     $reasons = [];
 
-    foreach (honestTypists(0.3) as $index => ['duration' => $duration, 'typist' => $typist]) {
+    foreach (honestTypists(0.3, [1, 8]) as $index => ['duration' => $duration, 'typist' => $typist]) {
         mt_srand($seed * 1000 + $index);
         $words = honestTestWords($duration * 5);
 
@@ -181,7 +215,7 @@ it('at worst calls a very sloppy person a mismatch', function (int $seed) {
 })->with([1]);
 
 it('does not let a held key or Ctrl+Backspace make the rhythm look robotic', function () {
-    $typist = ['wpm' => 20, 'spread' => 0.35, 'typos' => 0.2, 'pauses' => 0, 'held' => 0.5, 'clock' => 1];
+    $typist = ['wpm' => 20, 'spread' => 0.35, 'typos' => 0.2, 'pauses' => 0, 'held' => 0.5, 'twoLetter' => 0, 'clock' => 1];
     mt_srand(7);
     $words = honestTestWords(75);
 

@@ -65,16 +65,19 @@ class TestScorer
      * Reject when the two most common gaps between keys make up this share of
      * all gaps. A script alternating two fixed gaps gets through the check
      * above, because the gaps are not close to each other. People spread over
-     * many values: simulated typists reached 0.19 on a browser's 1ms clock and
-     * 0.54 through a USB keyboard's 8ms steps. See TestScorerHonestTypingTest.
+     * many values: simulated typists reached 0.14 on a browser's 1ms clock,
+     * 0.54 on an 8ms clock, 0.83 on 16ms and 0.94 on 33ms, while a script
+     * scores 1. See TestScorerHonestTypingTest.
      */
-    public const float ROBOTIC_SHARE_OF_TWO_GAPS = 0.9;
+    public const float ROBOTIC_SHARE_OF_TWO_GAPS = 0.95;
 
     /**
      * The most letters and spaces one moment can hold. A key that types two
-     * letters sends 2 entries at one time, so 3 cannot come from one finger.
+     * letters sends 2 entries at one time, and a coarse clock can put the next
+     * key on the same tick, so 3 is honest. A script sending 3 at a time at a
+     * fixed pace still fails the check on two gaps.
      */
-    public const int MAX_PRESSES_AT_ONE_TIME = 2;
+    public const int MAX_PRESSES_AT_ONE_TIME = 3;
 
     /**
      * A test with no key pressed in this many seconds before its end is

@@ -437,7 +437,7 @@ it('allows a pause in the middle of the test', function () {
     expect($score->rejectReason)->toBeNull();
 });
 
-it('rejects 3 letters or spaces at one moment and allows 2', function (array $keys, ?RejectReason $reason) {
+it('rejects 4 letters or spaces at one moment and allows 3', function (array $keys, ?RejectReason $reason) {
     $crowd = array_map(fn (string $key): array => ['k' => $key, 't' => 5000], $keys);
     $keystrokes = [...$crowd, ...array_map(fn (array $keystroke): array => [...$keystroke, 't' => $keystroke['t'] + 5000], humanKeystrokes('ڕ', 10))];
 
@@ -446,8 +446,9 @@ it('rejects 3 letters or spaces at one moment and allows 2', function (array $ke
     expect($score->rejectReason)->toBe($reason);
 })->with([
     'a key that types two letters' => [['ل', 'ا'], null],
-    'three letters' => [['ل', 'ا', 'و'], RejectReason::ImpossibleTiming],
-    'a space among the letters' => [['ل', ' ', 'و'], RejectReason::ImpossibleTiming],
+    'a two-letter key and the next key on one clock tick' => [['ل', 'ا', 'و'], null],
+    'four letters' => [['ل', 'ا', 'و', 'ن'], RejectReason::ImpossibleTiming],
+    'a space among the letters' => [['ل', ' ', 'و', 'ن'], RejectReason::ImpossibleTiming],
 ]);
 
 it('allows many Backspaces at one moment, as Ctrl+Backspace sends them', function () {
@@ -467,6 +468,15 @@ it('rejects the bursts that used to reach exactly 300 WPM', function () {
     $score = (new TestScorer)->score(array_fill(0, 75, 'کتێب'), $keystrokes, 15, 15000);
 
     expect($score->rejectReason)->toBe(RejectReason::ImpossibleTiming);
+});
+
+it('catches a script sending 3 keys at one moment at a fixed pace on the two-gap check', function () {
+    $keys = mb_str_split(str_repeat('کتێب ', 75));
+    $keystrokes = array_map(fn (string $key, int $index): array => ['k' => $key, 't' => intdiv($index, 3) * 125], $keys, array_keys($keys));
+
+    $score = (new TestScorer)->score(array_fill(0, 75, 'کتێب'), $keystrokes, 15, 15000);
+
+    expect($score->rejectReason)->toBe(RejectReason::RoboticTiming);
 });
 
 it('rejects a rhythm built from two exact gaps', function (string $text, Closure $gapAfter, int $wordCount) {
@@ -489,12 +499,12 @@ it('rejects a rhythm built from two exact gaps', function (string $text, Closure
     'two keys together every 130ms' => [str_repeat('کتێب ', 68), fn (string $key, int $index): int => $index % 2 === 0 ? 0 : 130, 68],
 ]);
 
-it('allows a rhythm until two exact gaps make up 90% of it', function (int $gapsOutsideTheTwo, ?RejectReason $reason) {
+it('allows a rhythm until two exact gaps make up 95% of it', function (int $gapsOutsideTheTwo, ?RejectReason $reason) {
     $gaps = [...array_fill(0, 40 - $gapsOutsideTheTwo, 0), ...range(1, $gapsOutsideTheTwo)];
     $time = 0;
     $keystrokes = [];
 
-    foreach (mb_str_split(str_repeat('کتێب ', 9)) as $index => $key) {
+    foreach (mb_str_split(mb_substr(str_repeat('کتێب ', 9), 0, 41)) as $index => $key) {
         $gap = $gaps[$index - 1] ?? 0;
         $time += $gap === 0 ? ($index % 2 === 0 ? 300 : 340) : 500 + $gap * 7;
         $keystrokes[] = ['k' => $key, 't' => $time];
@@ -504,8 +514,8 @@ it('allows a rhythm until two exact gaps make up 90% of it', function (int $gaps
 
     expect($score->rejectReason)->toBe($reason);
 })->with([
-    'exactly 90%' => [4, RejectReason::RoboticTiming],
-    'just under 90%' => [5, null],
+    'exactly 95%' => [2, RejectReason::RoboticTiming],
+    'just under 95%' => [3, null],
 ]);
 
 it('rejects a log that goes back in time', function () {

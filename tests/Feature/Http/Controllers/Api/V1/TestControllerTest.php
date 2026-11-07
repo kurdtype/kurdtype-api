@@ -2,10 +2,12 @@
 
 use App\Enums\RejectReason;
 use App\Enums\TestStatus;
+use App\Exceptions\TestExpired;
 use App\Models\Test;
 use App\Models\User;
 use App\Models\Word;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 
@@ -204,6 +206,18 @@ it('answers 410 and leaves the test unstarted when its words waited over 10 minu
     'English' => ['en', 'This test has expired. Please get new words.'],
     'Kurdish by default' => ['', 'کاتی ئەم تاقیکردنەوەیە بەسەرچووە. تکایە وشەی نوێ وەربگرە.'],
 ]);
+
+it('does not report an expired test, because a tab left open is normal use', function () {
+    Exceptions::fake();
+    Carbon::setTestNow('2026-11-05 12:00:00.000');
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+
+    Carbon::setTestNow('2026-11-05 12:10:00.001');
+    $this->postJson("/api/v1/tests/{$test->id}/start")->assertGone();
+
+    Exceptions::assertNotReported(TestExpired::class);
+});
 
 it('still starts a test exactly 10 minutes after it was created', function () {
     Carbon::setTestNow('2026-11-05 12:00:00.000');

@@ -617,7 +617,7 @@ components:
             Round it, because a decimal is refused, and never let it go backwards.
             Use the `timeStamp` of the key's `keydown` event, not `performance.now()`
             inside the handler: keys that queue up behind a busy moment would all get
-            one time, and 3 letters or spaces at one `t` reject the test.
+            one time, and 4 letters or spaces at one `t` reject the test.
           example: 1840
 
     Result:
