@@ -43,6 +43,15 @@ class User extends Authenticatable
     }
 
     /**
+     * Swap Arabic letters for their Kurdish forms, so that two spellings of one
+     * name count as the same username.
+     */
+    public static function normalizeUsername(string $username): string
+    {
+        return strtr($username, ['ي' => 'ی', 'ى' => 'ی', 'ك' => 'ک']);
+    }
+
+    /**
      * The public address of the profile picture, or null without one.
      */
     public function avatarUrl(): ?string

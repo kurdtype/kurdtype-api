@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\User;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -25,7 +26,7 @@ class UpdateMeRequest extends FormRequest
         $username = $this->input('username');
 
         if (is_string($username)) {
-            $this->merge(['username' => strtr($username, ['ي' => 'ی', 'ى' => 'ی', 'ك' => 'ک'])]);
+            $this->merge(['username' => User::normalizeUsername($username)]);
         }
     }
 

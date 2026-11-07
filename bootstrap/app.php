@@ -6,6 +6,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\PostTooLargeException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -44,6 +45,10 @@ return Application::configure(basePath: dirname(__DIR__))
             429,
             $exception->getHeaders(),
         ));
+
+        $exceptions->render(fn (PostTooLargeException $exception, Request $request): ?JsonResponse => $request->is('api/v1/me/avatar')
+            ? response()->json(['message' => __('validation.custom.avatar.max'), 'errors' => ['avatar' => [__('validation.custom.avatar.max')]]], 422)
+            : null);
 
         $exceptions->render(fn (AccessDeniedHttpException $exception): JsonResponse => response()->json(
             ['message' => __('errors.forbidden')],

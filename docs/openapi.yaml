@@ -183,8 +183,9 @@ paths:
       tags: [Me]
       summary: Upload or replace the profile picture
       description: |
-        JPG, PNG or WebP, at most 2 MB. The server crops and resizes it to
-        256 x 256 WebP and returns the user with the new `avatar_url`.
+        JPG, PNG or WebP, at most 2 MB and 20 million pixels. The server crops
+        the middle to a square, resizes it to 256 x 256 WebP and returns the user
+        with the new `avatar_url`. A picture that cannot be read answers 422.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -526,7 +527,11 @@ paths:
                       bests:
                         type: array
                         items: { $ref: '#/components/schemas/PersonalBest' }
-        '404': { description: No such user }
+        '404':
+          description: No such user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
 components:
   securitySchemes:
