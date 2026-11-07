@@ -1,58 +1,106 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# KurdType API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+The backend for [KurdType](https://kurdtype.online), a typing test for Sorani Kurdish.
 
-## About Laravel
+This is a Laravel app that answers in JSON only. It logs people in with a one-time code on WhatsApp, gives out typing tests, recalculates every score on the server, and keeps a live leaderboard. The React website is a separate project.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+`docs/openapi.yaml` is the contract between this API and the website. Agree a change first, then update that file, then change the code.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+| Part | What it does |
+| --- | --- |
+| Laravel 13 on PHP 8.5 | The API, at `/api/v1` |
+| MySQL | Users, tests and words |
+| Redis | The leaderboard, the queue and the cache |
+| Laravel Reverb | Pushes leaderboard changes to open browsers over WebSockets |
+| OTPIQ | Sends login codes on WhatsApp |
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Run it locally
 
-## Learning Laravel
+You need Docker. Everything runs inside containers through [Sail](https://laravel.com/docs/sail), so you do not need PHP on your machine.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+1. Install the PHP packages and create your settings file.
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+    ```bash
+    docker run --rm -u "$(id -u):$(id -g)" -v "$(pwd):/var/www/html" -w /var/www/html \
+        laravelsail/php84-composer:latest composer install --ignore-platform-reqs
+    cp .env.example .env
+    ```
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+2. Open `.env` and give `REVERB_APP_ID`, `REVERB_APP_KEY` and `REVERB_APP_SECRET` any random values. Without them the live leaderboard cannot connect.
 
-## Agentic Development
+3. Start the containers. This starts the app, MySQL, Redis and the Reverb server. The first run takes a few minutes.
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+    ```bash
+    vendor/bin/sail up -d
+    ```
+
+4. Set up the app. `storage:link` makes uploaded profile pictures visible on the web.
+
+    ```bash
+    vendor/bin/sail artisan key:generate
+    vendor/bin/sail artisan migrate
+    vendor/bin/sail artisan db:seed --class=WordSeeder
+    vendor/bin/sail artisan storage:link
+    ```
+
+5. Start a queue worker in its own terminal, and leave it running. Login codes and leaderboard updates are sent from here, so without it they sit waiting.
+
+    ```bash
+    vendor/bin/sail artisan queue:work
+    ```
+
+6. Check that it works.
+
+    ```bash
+    curl http://localhost/api/v1/ping
+    ```
+
+    You should see `{"status":"ok"}`.
+
+Locally, login codes are not sent to WhatsApp. They are written to `storage/logs/laravel.log`, so you can log in without an OTPIQ account.
+
+Reverb runs in its own container, so step 3 already started it. To see updates arrive, open `dev-tools/leaderboard-live.html` in a browser. `dev-tools/` is for local use only, and it is never served on the live site.
+
+If a port is already in use on your machine, set `FORWARD_DB_PORT` or `FORWARD_REVERB_PORT` in `.env`.
+
+## Run the tests
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+vendor/bin/sail test
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+The tests use their own `testing` database and Redis database 15, so they never touch your local data. `tests/TestCase.php` refuses to run on any other Redis database.
 
-## Contributing
+Format your PHP before committing:
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+```bash
+vendor/bin/sail bin pint --dirty --format agent
+```
 
-## Code of Conduct
+Artisan commands that you run yourself always use your real local database, even with `--env=testing`. So never use `migrate:fresh` or similar to check something.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Pull requests
 
-## Security Vulnerabilities
+GitHub runs the tests and the code style check on every pull request. Open the pull request and look at the **Checks** box near the bottom of the page, or run `gh pr checks`. Work on a feature branch, because `main` only takes merged pull requests.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## Deploy
 
-## License
+[docs/DEPLOY.md](docs/DEPLOY.md) is the full guide to setting up the server, written step by step.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+After the first setup, putting new code live is one command on the server:
+
+```bash
+sudo -u kurdtype /var/www/kurdtype-api/deploy/deploy.sh
+```
+
+| File | What it is for |
+| --- | --- |
+| `deploy/deploy.sh` | Puts the newest code live |
+| `deploy/backup.sh` | Takes the nightly database backup |
+| `deploy/nginx-http.conf` | Port 80: certificates and the redirect to HTTPS |
+| `deploy/nginx-api.conf` | The API at `api.kurdtype.online` |
+| `deploy/nginx-ws.conf` | WebSockets at `ws.kurdtype.online` |
+| `deploy/php-fpm-kurdtype.conf` | The PHP workers and their upload limits |
+| `deploy/supervisor-queue.conf` | Keeps the queue workers running |
+| `deploy/supervisor-reverb.conf` | Keeps Reverb running |
+| `.env.production.example` | Every setting the live server needs |
