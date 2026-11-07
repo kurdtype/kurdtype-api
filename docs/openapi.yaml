@@ -259,7 +259,7 @@ paths:
       parameters:
         - in: query
           name: page
-          schema: { type: integer, minimum: 1, default: 1 }
+          schema: { type: integer, minimum: 1, maximum: 1000000, default: 1 }
         - in: query
           name: duration
           schema: { $ref: '#/components/schemas/Duration' }
@@ -352,8 +352,10 @@ paths:
         logged. Do not make the person wait for the answer, but wait for it
         before calling `/finish`.
 
-        Calling this again changes nothing and returns the first `started_at`,
-        so it is safe to retry after a network error.
+        Calling this again changes nothing and returns the first `started_at`.
+        The server's clock starts when this request lands, so one that lands
+        over 2 seconds after the first character gets the test rejected as
+        finished too early. Use a short timeout, and retry only within that time.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -585,14 +587,15 @@ components:
           description: |
             What the input accepted: one character, or "Backspace". Take the
             character from the `beforeinput` event, so it works on any keyboard.
-            Send one entry per character, including held keys, and one
-            "Backspace" per letter that Ctrl+Backspace removes. Do not send keys
-            that changed nothing, such as Ctrl+A.
+            Send one entry per character, including held keys. For Ctrl+Backspace,
+            send one "Backspace" per letter it removes, plus one to step back if
+            it goes into the previous word. Do not send keys that changed
+            nothing, such as Ctrl+A.
           example: ڕ
         t:
           type: integer
           minimum: 0
-          description: Milliseconds since the first typed character, so that key has 0.
+          description: Whole milliseconds since the first typed character, so that key has 0. Round `performance.now()`, because a decimal is refused, and never let it go backwards.
           example: 1840
 
     Result:

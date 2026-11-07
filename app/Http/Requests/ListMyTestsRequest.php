@@ -10,6 +10,11 @@ use Illuminate\Validation\Rule;
 class ListMyTestsRequest extends FormRequest
 {
     /**
+     * The highest page number. A huge one would overflow the database offset.
+     */
+    public const int MAX_PAGE = 1000000;
+
+    /**
      * Determine if the user is authorized to make this request.
      */
     public function authorize(): bool
@@ -26,7 +31,7 @@ class ListMyTestsRequest extends FormRequest
     {
         return [
             'duration' => ['sometimes', 'integer', Rule::in(Test::DURATIONS)],
-            'page' => ['sometimes', 'integer', 'min:1'],
+            'page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PAGE],
         ];
     }
 }

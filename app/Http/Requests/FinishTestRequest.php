@@ -13,7 +13,7 @@ class FinishTestRequest extends FormRequest
     public const int MAX_KEYSTROKES = 5000;
 
     /**
-     * Longer than any `event.key` name, such as "MediaTrackPrevious".
+     * Longer than any key name a browser sends, such as "MediaTrackPrevious".
      */
     public const int MAX_KEY_LENGTH = 32;
 

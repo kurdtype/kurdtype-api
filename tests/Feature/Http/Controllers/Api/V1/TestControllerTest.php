@@ -340,6 +340,17 @@ it('explains a rejected test in Kurdish by default', function () {
         ->assertJsonPath('data.reject_reason', 'تاقیکردنەوەکە پێش تەواوبوونی کاتەکەی کۆتایی پێ هێنرا.');
 });
 
+it('finishes a test with Backspace past the last served word', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, ['words' => ['ئاو']], $user);
+    Sanctum::actingAs($user);
+    $keystrokes = [...humanKeystrokes('ئاو ک ن '), ['k' => 'Backspace', 't' => 14900]];
+
+    $response = $this->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => $keystrokes]);
+
+    $response->assertOk()->assertJsonPath('data.correct_chars', 4);
+});
+
 it('stores only the keys that typed or erased something', function () {
     $user = User::factory()->create();
     $test = testFinishedAfter(15, user: $user);

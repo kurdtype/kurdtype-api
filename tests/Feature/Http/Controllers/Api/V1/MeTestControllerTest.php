@@ -138,7 +138,9 @@ it('answers 422 for a page outside the contract', function (string $language, st
     'zero' => ['en', '0', 'The page field must be at least 1.'],
     'negative' => ['en', '-1', 'The page field must be at least 1.'],
     'text' => ['en', 'abc', 'The page field must be an integer.'],
+    'too large' => ['en', '9223372036854775807', 'The page field must not be greater than 1000000.'],
     'Kurdish' => ['', '0', 'خانەی پەڕە نابێت لە 1 کەمتر بێت.'],
+    'Kurdish, too large' => ['', '1000001', 'خانەی پەڕە نابێت لە 1000000 زیاتر بێت.'],
 ]);
 
 it('explains a bad duration in both languages', function (string $language, string $message) {

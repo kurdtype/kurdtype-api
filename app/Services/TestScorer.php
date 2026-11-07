@@ -347,7 +347,8 @@ class TestScorer
     /**
      * The times of keys that fingers must press one by one. Ctrl+Backspace is
      * sent as many Backspaces at once, and a held key repeats by itself, so
-     * neither counts. Neither can raise a score, so a cheat gains nothing here.
+     * neither counts. Every key that differs from the one before it still does,
+     * so a cheat can only hide real double letters here.
      *
      * @param  array<int, array{k: string, t: int}>  $keystrokes
      * @return list<int>

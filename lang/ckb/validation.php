@@ -22,6 +22,7 @@ return [
     'list' => 'خانەی :attribute دەبێت لیستێک بێت.',
     'max' => [
         'array' => 'خانەی :attribute نابێت لە :max دانە زیاتر بێت.',
+        'numeric' => 'خانەی :attribute نابێت لە :max زیاتر بێت.',
         'string' => 'خانەی :attribute نابێت لە :max نووسە زیاتر بێت.',
     ],
     'min' => [
