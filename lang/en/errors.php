@@ -8,6 +8,7 @@ return [
     'not_found' => 'Not found.',
     'method_not_allowed' => 'Method not allowed.',
     'server_error' => 'Server error.',
+    'request_too_large' => 'This request is too large.',
     'test_already_finished' => 'This test is already finished.',
     'test_not_started' => 'This test has not started yet.',
     'test_expired' => 'This test has expired. Please get new words.',

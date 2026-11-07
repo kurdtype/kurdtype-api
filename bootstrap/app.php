@@ -47,9 +47,9 @@ return Application::configure(basePath: dirname(__DIR__))
             $exception->getHeaders(),
         ));
 
-        $exceptions->render(fn (PostTooLargeException $exception, Request $request): ?JsonResponse => $request->is('api/v1/me/avatar')
+        $exceptions->render(fn (PostTooLargeException $exception, Request $request): JsonResponse => $request->is('api/v1/me/avatar')
             ? response()->json(['message' => __('validation.custom.avatar.max'), 'errors' => ['avatar' => [__('validation.custom.avatar.max')]]], 422)
-            : null);
+            : response()->json(['message' => __('errors.request_too_large')], 413));
 
         $exceptions->render(fn (AccessDeniedHttpException $exception): JsonResponse => response()->json(
             ['message' => __('errors.forbidden')],

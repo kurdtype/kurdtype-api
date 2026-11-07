@@ -30,3 +30,13 @@ it('keeps room in Reverb for a broadcast of the full top 50', function () {
 it('expires login tokens after 30 days by default', function () {
     expect(config('sanctum.expiration'))->toBe(43_200);
 });
+
+it('answers a body over PHP\'s limit in the requested language', function (string $language, string $message) {
+    $response = $this->withServerVariables(['CONTENT_LENGTH' => 1024 * 1024 * 1024])
+        ->postJson('/api/v1/auth/otp/request', [], ['Accept-Language' => $language]);
+
+    $response->assertStatus(413)->assertExactJson(['message' => $message]);
+})->with([
+    'Kurdish' => ['ckb', 'ئەم داواکارییە زۆر گەورەیە.'],
+    'English' => ['en', 'This request is too large.'],
+]);
