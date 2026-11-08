@@ -1,5 +1,21 @@
 <?php
 
+/**
+ * Read config/cors.php the way a server with this .env value would.
+ *
+ * @return list<string>
+ */
+function corsOriginsWhenSetTo(string $origins): array
+{
+    $_ENV['CORS_ALLOWED_ORIGINS'] = $_SERVER['CORS_ALLOWED_ORIGINS'] = $origins;
+
+    try {
+        return (require config_path('cors.php'))['allowed_origins'];
+    } finally {
+        unset($_ENV['CORS_ALLOWED_ORIGINS'], $_SERVER['CORS_ALLOWED_ORIGINS']);
+    }
+}
+
 it('allows requests from a trusted origin', function (string $origin) {
     $response = $this->getJson('/api/v1/ping', ['Origin' => $origin]);
 
@@ -43,4 +59,20 @@ it('lets the browser cache a preflight for two hours', function () {
     ])->options('/api/v1/ping');
 
     $response->assertNoContent()->assertHeader('Access-Control-Max-Age', '7200');
+});
+
+it('stops allowing the dev server once production names only the real site', function () {
+    config()->set('cors.allowed_origins', corsOriginsWhenSetTo('https://kurdtype.online'));
+
+    // With one allowed origin the header always names it, so a browser on any
+    // other site sees a mismatch and blocks the response.
+    $this->getJson('/api/v1/ping', ['Origin' => 'http://localhost:5173'])
+        ->assertHeader('Access-Control-Allow-Origin', 'https://kurdtype.online');
+    $this->getJson('/api/v1/ping', ['Origin' => 'https://kurdtype.online'])
+        ->assertHeader('Access-Control-Allow-Origin', 'https://kurdtype.online');
+});
+
+it('reads a list of origins with stray spaces and commas', function () {
+    expect(corsOriginsWhenSetTo(' https://kurdtype.online , http://localhost:5173,'))
+        ->toBe(['https://kurdtype.online', 'http://localhost:5173']);
 });
