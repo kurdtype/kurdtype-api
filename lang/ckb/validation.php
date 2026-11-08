@@ -13,6 +13,22 @@ return [
     |
     */
 
+    'array' => 'خانەی :attribute دەبێت لیستێک بێت.',
+    'between' => [
+        'numeric' => 'خانەی :attribute دەبێت لە نێوان :min و :max بێت.',
+    ],
+    'in' => 'بەهای :attribute هەڵەیە.',
+    'integer' => 'خانەی :attribute دەبێت ژمارەی تەواو بێت.',
+    'list' => 'خانەی :attribute دەبێت لیستێک بێت.',
+    'max' => [
+        'array' => 'خانەی :attribute نابێت لە :max دانە زیاتر بێت.',
+        'numeric' => 'خانەی :attribute نابێت لە :max زیاتر بێت.',
+        'string' => 'خانەی :attribute نابێت لە :max نووسە زیاتر بێت.',
+    ],
+    'min' => [
+        'numeric' => 'خانەی :attribute نابێت لە :min کەمتر بێت.',
+    ],
+    'present' => 'خانەی :attribute پێویستە.',
     'regex' => 'شێوازی :attribute هەڵەیە.',
     'required' => 'خانەی :attribute پێویستە.',
     'string' => 'خانەی :attribute دەبێت دەق بێت.',
@@ -34,6 +50,13 @@ return [
         'phone' => 'ژمارەی مۆبایل',
         'code' => 'کۆد',
         'username' => 'ناوی بەکارهێنەر',
+        'count' => 'ژمارەی وشەکان',
+        'duration' => 'ماوە',
+        'page' => 'پەڕە',
+        'keystrokes' => 'لێدانی کلیلەکان',
+        'keystrokes.*' => 'لێدانی کلیل',
+        'keystrokes.*.k' => 'کلیل',
+        'keystrokes.*.t' => 'کاتی کلیل',
     ],
 
 ];

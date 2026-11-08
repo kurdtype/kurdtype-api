@@ -205,6 +205,9 @@ return [
 
     'attributes' => [
         'username' => 'username',
+        'keystrokes.*' => 'keystroke',
+        'keystrokes.*.k' => 'key',
+        'keystrokes.*.t' => 'key time',
     ],
 
 ];

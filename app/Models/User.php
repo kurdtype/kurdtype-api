@@ -6,8 +6,10 @@ use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Collection;
 use Laravel\Sanctum\HasApiTokens;
 
 #[Fillable(['phone', 'username', 'avatar_path', 'settings', 'phone_verified_at'])]
@@ -37,5 +39,36 @@ class User extends Authenticatable
             'phone_verified_at' => 'datetime',
             'settings' => 'array',
         ];
+    }
+
+    /**
+     * Get the typing tests this user has started.
+     *
+     * @return HasMany<Test, $this>
+     */
+    public function tests(): HasMany
+    {
+        return $this->hasMany(Test::class);
+    }
+
+    /**
+     * Get the best completed test for each duration the user has finished.
+     *
+     * Two tests can tie on WPM, and the earlier one keeps the title because a
+     * later test has to beat a best, not match it.
+     *
+     * @return Collection<int, Test>
+     */
+    public function personalBests(): Collection
+    {
+        return collect(Test::DURATIONS)
+            ->map(fn (int $duration): ?Test => $this->tests()
+                ->completed()
+                ->where('duration_s', $duration)
+                ->orderByDesc('wpm')
+                ->orderBy('finished_at')
+                ->first(['id', 'duration_s', 'wpm', 'accuracy', 'finished_at']))
+            ->filter()
+            ->values();
     }
 }

@@ -4,8 +4,11 @@ return [
 
     'too_many_attempts' => 'Too Many Attempts.',
     'unauthenticated' => 'Unauthenticated.',
+    'forbidden' => 'You are not allowed to do this.',
     'not_found' => 'Not found.',
     'method_not_allowed' => 'Method not allowed.',
     'server_error' => 'Server error.',
+    'test_already_finished' => 'This test is already finished.',
+    'test_not_started' => 'This test has not started yet.',
 
 ];

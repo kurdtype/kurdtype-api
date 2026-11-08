@@ -9,6 +9,7 @@ use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -21,6 +22,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend(SetRequestLocale::class);
         $middleware->redirectGuestsTo(fn () => null);
+        $middleware->trimStrings(except: [
+            fn (Request $request): bool => $request->is('api/v1/tests/*/finish'),
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
@@ -36,6 +40,11 @@ return Application::configure(basePath: dirname(__DIR__))
             ['message' => __('errors.too_many_attempts')],
             429,
             $exception->getHeaders(),
+        ));
+
+        $exceptions->render(fn (AccessDeniedHttpException $exception): JsonResponse => response()->json(
+            ['message' => __('errors.forbidden')],
+            403,
         ));
 
         $exceptions->render(fn (NotFoundHttpException $exception): JsonResponse => response()->json(

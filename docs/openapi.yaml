@@ -259,7 +259,7 @@ paths:
       parameters:
         - in: query
           name: page
-          schema: { type: integer, minimum: 1, default: 1 }
+          schema: { type: integer, minimum: 1, maximum: 1000000, default: 1 }
         - in: query
           name: duration
           schema: { $ref: '#/components/schemas/Duration' }
@@ -276,6 +276,7 @@ paths:
                     items: { $ref: '#/components/schemas/Result' }
                   meta: { $ref: '#/components/schemas/PageMeta' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationError' }
 
   /words:
     get:
@@ -298,12 +299,16 @@ paths:
                     type: array
                     items: { type: string }
                     example: [کتێب, هاوڕێ, باران, ڕۆژ, جوان]
+        '422': { $ref: '#/components/responses/ValidationError' }
 
   /tests:
     post:
       tags: [Tests]
-      summary: Start a test (logged-in users only)
-      description: The server stores the words and the start time, so the result can be checked on finish.
+      summary: Create a test and get its words (logged-in users only)
+      description: |
+        The server stores the words, so the result can be checked on finish.
+        The clock does not start here: the person can look at the words for as
+        long as they like. See `POST /tests/{id}/start`.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -316,7 +321,7 @@ paths:
                 duration: { $ref: '#/components/schemas/Duration' }
       responses:
         '201':
-          description: Test started
+          description: Test created
           content:
             application/json:
               schema:
@@ -324,7 +329,7 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [id, duration, words, started_at]
+                    required: [id, duration, words]
                     properties:
                       id: { type: string, description: ULID, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
                       duration: { $ref: '#/components/schemas/Duration' }
@@ -332,9 +337,54 @@ paths:
                         type: array
                         items: { type: string }
                         example: [ماڵ, کوردستان, ئاو, نان, شار]
-                      started_at: { type: string, format: date-time }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /tests/{id}/start:
+    post:
+      tags: [Tests]
+      summary: Start the clock when the person types their first character
+      description: |
+        Send this on the first key that types a character, and start the
+        browser's countdown at that same moment. Shift, Backspace and a space
+        before the first letter do not start the test, and that space is not
+        logged. Do not make the person wait for the answer, but wait for it
+        before calling `/finish`.
+
+        Calling this again changes nothing and returns the first `started_at`.
+        The server's clock starts when this request lands, so one that lands
+        over 2 seconds after the first character gets the test rejected as
+        finished too early. Use a short timeout, and retry only within that time.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Clock started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [id, started_at]
+                    properties:
+                      id: { type: string, description: ULID, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
+                      started_at: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/TestForbidden' }
+        '404': { $ref: '#/components/responses/TestNotFound' }
+        '409':
+          description: Test already finished
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /tests/{id}/finish:
     post:
@@ -344,7 +394,17 @@ paths:
         The browser's own WPM is ignored. The server rebuilds the typed text from
         `keystrokes`, compares it with the words it sent, and calculates WPM,
         raw WPM and accuracy. A suspicious test is saved as rejected and gets
-        `status: rejected` back; it never reaches the leaderboard.
+        `status: rejected` back; it never reaches the leaderboard. The server
+        times the test from `POST /tests/{id}/start`, and the result may arrive
+        from 2 seconds before the test length to 3 seconds after it.
+
+        Scoring follows Monkeytype at its default settings. The typing screen
+        must behave the same way:
+
+        - A space on an empty word does nothing.
+        - Backspace on an empty word goes back only if the previous word is wrong.
+        - A word takes at most 20 letters past its end and its space.
+        - A test that earns no correct characters is rejected.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -373,9 +433,13 @@ paths:
                 properties:
                   data: { $ref: '#/components/schemas/Result' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { description: Test belongs to someone else }
-        '404': { description: Test not found }
-        '409': { description: Test already finished }
+        '403': { $ref: '#/components/responses/TestForbidden' }
+        '404': { $ref: '#/components/responses/TestNotFound' }
+        '409':
+          description: Test already finished, or its clock was never started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -515,14 +579,23 @@ components:
     Keystroke:
       type: object
       required: [k, t]
+      additionalProperties: false
       properties:
         k:
           type: string
-          description: The `event.key` value, e.g. "ڕ", " " or "Backspace".
+          maxLength: 32
+          description: |
+            What the input accepted: one character, or "Backspace". Take the
+            character from the `beforeinput` event, so it works on any keyboard.
+            Send one entry per character, including held keys. For Ctrl+Backspace,
+            send one "Backspace" per letter it removes, plus one to step back if
+            it goes into the previous word. Do not send keys that changed
+            nothing, such as Ctrl+A.
           example: ڕ
         t:
           type: integer
-          description: Milliseconds since the test started.
+          minimum: 0
+          description: Whole milliseconds since the first typed character, so that key has 0. Round `performance.now()`, because a decimal is refused, and never let it go backwards.
           example: 1840
 
     Result:
@@ -531,11 +604,26 @@ components:
         id: { type: string, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
         duration: { $ref: '#/components/schemas/Duration' }
         status: { type: string, enum: [completed, rejected] }
-        wpm: { type: number, example: 87.4 }
-        raw_wpm: { type: number, example: 91.2 }
-        accuracy: { type: number, description: Percent, example: 96.1 }
-        correct_chars: { type: integer, example: 437 }
-        incorrect_chars: { type: integer, example: 12 }
+        wpm:
+          type: number
+          description: "`correct_chars` / 5 / minutes, using the full test length."
+          example: 87.4
+        raw_wpm:
+          type: number
+          description: Every character left in the final text, right or wrong, / 5 / minutes. Erased letters do not count.
+          example: 91.2
+        accuracy:
+          type: number
+          description: Percent of letter and space presses that were correct. Backspace is not a press, so a fixed typo still lowers it.
+          example: 96.1
+        correct_chars:
+          type: integer
+          description: Characters of fully correct words and their spaces, plus the unfinished last word if it is right so far.
+          example: 437
+        incorrect_chars:
+          type: integer
+          description: Wrong characters in the final text. Most letters past the end of a word count as extra instead, which is not returned.
+          example: 12
         is_personal_best: { type: boolean, example: true }
         rank:
           type: [integer, 'null']
@@ -614,6 +702,16 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { message: Unauthenticated. }
+    TestForbidden:
+      description: Test belongs to someone else
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TestNotFound:
+      description: Test not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     ValidationError:
       description: Validation failed
       content:
