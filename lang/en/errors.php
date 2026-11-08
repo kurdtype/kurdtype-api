@@ -10,5 +10,7 @@ return [
     'server_error' => 'Server error.',
     'test_already_finished' => 'This test is already finished.',
     'test_not_started' => 'This test has not started yet.',
+    'test_expired' => 'This test has expired. Please get new words.',
+    'no_words' => 'No words are available right now. Please try again later.',
 
 ];

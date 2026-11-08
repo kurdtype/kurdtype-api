@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use App\Exceptions\NoWordsAvailable;
 use App\Models\Word;
-use RuntimeException;
 
 /**
  * Picks random words for a typing test.
@@ -18,13 +18,15 @@ class WordPicker
      * other word has been used.
      *
      * @return list<string>
+     *
+     * @throws NoWordsAvailable
      */
     public function pick(int $count): array
     {
         $words = Word::query()->pluck('word');
 
         if ($words->isEmpty()) {
-            throw new RuntimeException('The words table is empty. Run the WordSeeder.');
+            throw new NoWordsAvailable('The words table is empty. Run the WordSeeder.');
         }
 
         $pickedWords = [];

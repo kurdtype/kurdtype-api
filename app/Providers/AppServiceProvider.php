@@ -62,6 +62,8 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by((is_string($phone) ? $phone : '').'|'.$request->ip());
         });
 
+        RateLimiter::for('avatar-upload', fn (Request $request): Limit => Limit::perMinute(5)->by($request->user()->id));
+
         RateLimiter::for('test-create', fn (Request $request): Limit => Limit::perMinute(60)->by($request->user()->id));
 
         RateLimiter::for('test-start', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));

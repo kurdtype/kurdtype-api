@@ -14,6 +14,7 @@ enum RejectReason: string
     case WpmTooHigh = 'wpm_too_high';
     case RoboticTiming = 'robotic_timing';
     case ImpossibleTiming = 'impossible_timing';
+    case Afk = 'afk';
 
     /**
      * The explanation in the language of the current request.

@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\HasApiTokens;
 
 #[Fillable(['phone', 'username', 'avatar_path', 'settings', 'phone_verified_at'])]
@@ -39,6 +40,23 @@ class User extends Authenticatable
             'phone_verified_at' => 'datetime',
             'settings' => 'array',
         ];
+    }
+
+    /**
+     * Swap Arabic letters for their Kurdish forms, so that two spellings of one
+     * name count as the same username.
+     */
+    public static function normalizeUsername(string $username): string
+    {
+        return strtr($username, ['ي' => 'ی', 'ى' => 'ی', 'ك' => 'ک']);
+    }
+
+    /**
+     * The public address of the profile picture, or null without one.
+     */
+    public function avatarUrl(): ?string
+    {
+        return $this->avatar_path === null ? null : Storage::disk('public')->url($this->avatar_path);
     }
 
     /**

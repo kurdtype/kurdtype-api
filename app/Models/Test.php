@@ -40,6 +40,11 @@ class Test extends Model
     public const int WORDS_PER_SECOND = 5;
 
     /**
+     * How long served words stay usable before the first typed character.
+     */
+    public const int UNSTARTED_EXPIRY_MINUTES = 10;
+
+    /**
      * The columns a Result needs. History leaves out `words` and `keystrokes`
      * because a page of 20 tests would otherwise load thousands of keystrokes.
      *
@@ -55,6 +60,12 @@ class Test extends Model
      * each response rather than stored, so it is a property and not a column.
      */
     public bool $isPersonalBest = false;
+
+    /**
+     * The user's all-time rank at this test's length, set when the test
+     * finishes. Null outside the top 50, and always null in history.
+     */
+    public ?int $leaderboardRank = null;
 
     /**
      * Get the attributes that should be cast.
@@ -79,6 +90,15 @@ class Test extends Model
             'keystrokes' => 'array',
             'reject_reason' => RejectReason::class,
         ];
+    }
+
+    /**
+     * Whether this test waited too long for its first typed character.
+     */
+    public function hasExpiredUnstarted(): bool
+    {
+        return $this->status === TestStatus::Ready
+            && $this->created_at->copy()->addMinutes(self::UNSTARTED_EXPIRY_MINUTES)->isPast();
     }
 
     /**

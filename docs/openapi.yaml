@@ -16,7 +16,10 @@ info:
     - Users can upload their own profile picture (POST /me/avatar).
     - Live leaderboard updates arrive over WebSocket (Laravel Reverb), not REST.
       Channel: `leaderboard.{duration}` (public), event `LeaderboardUpdated`,
-      payload = `LeaderboardEvent` schema below.
+      payload = `LeaderboardEvent` schema below. With Laravel Echo, listen with
+      a leading dot: `.listen('.LeaderboardUpdated', ...)`. A message arrives
+      only when a score changes the top 50 of that duration's board, and each
+      board has its own message, so check `period`.
 servers:
   - url: https://api.kurdtype.online/api/v1
     description: Production
@@ -180,8 +183,9 @@ paths:
       tags: [Me]
       summary: Upload or replace the profile picture
       description: |
-        JPG, PNG or WebP, at most 2 MB. The server crops and resizes it to
-        256 x 256 WebP and returns the user with the new `avatar_url`.
+        JPG, PNG or WebP, at most 2 MB and 20 million pixels. The server crops
+        the middle to a square, resizes it to 256 x 256 WebP and returns the user
+        with the new `avatar_url`. A picture that cannot be read answers 422.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -205,6 +209,7 @@ paths:
                   data: { $ref: '#/components/schemas/User' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
     delete:
       tags: [Me]
       summary: Remove the profile picture
@@ -300,6 +305,7 @@ paths:
                     items: { type: string }
                     example: [کتێب, هاوڕێ, باران, ڕۆژ, جوان]
         '422': { $ref: '#/components/responses/ValidationError' }
+        '503': { $ref: '#/components/responses/NoWords' }
 
   /tests:
     post:
@@ -307,8 +313,8 @@ paths:
       summary: Create a test and get its words (logged-in users only)
       description: |
         The server stores the words, so the result can be checked on finish.
-        The clock does not start here: the person can look at the words for as
-        long as they like. See `POST /tests/{id}/start`.
+        The clock does not start here: the person can look at the words for up
+        to 10 minutes. See `POST /tests/{id}/start`.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -340,6 +346,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/NoWords' }
 
   /tests/{id}/start:
     post:
@@ -356,6 +363,10 @@ paths:
         The server's clock starts when this request lands, so one that lands
         over 2 seconds after the first character gets the test rejected as
         finished too early. Use a short timeout, and retry only within that time.
+
+        Words that wait over 10 minutes for their first character expire: a
+        first start then answers 410 and the test stays unstarted, so fetch new
+        words with `POST /tests`. A test that did start in time is not affected.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -384,6 +395,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '410':
+          description: The words waited over 10 minutes; fetch new ones with `POST /tests`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /tests/{id}/finish:
@@ -405,6 +421,8 @@ paths:
         - Backspace on an empty word goes back only if the previous word is wrong.
         - A word takes at most 20 letters past its end and its space.
         - A test that earns no correct characters is rejected.
+        - A test with no letter, space or Backspace in its last 5 seconds is
+          rejected as AFK. A pause earlier in the test is fine.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -449,8 +467,12 @@ paths:
       summary: Top 50 for one duration and period
       description: |
         Load this once when the page opens, then listen on the WebSocket channel
-        `leaderboard.{duration}` for live updates. If a token is sent, `me` holds
-        the caller's own rank.
+        `leaderboard.{duration}` for live updates. If a valid token is sent, `me`
+        holds the caller's own row, even outside the top 50. `me` is null for a
+        guest, for a token that is not valid, and for someone not on this board.
+
+        A `daily` board covers one day, midnight to midnight in Asia/Baghdad.
+        People join a board once they have a username.
       parameters:
         - in: query
           name: duration
@@ -506,7 +528,11 @@ paths:
                       bests:
                         type: array
                         items: { $ref: '#/components/schemas/PersonalBest' }
-        '404': { description: No such user }
+        '404':
+          description: No such user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
 components:
   securitySchemes:
@@ -595,7 +621,12 @@ components:
         t:
           type: integer
           minimum: 0
-          description: Whole milliseconds since the first typed character, so that key has 0. Round `performance.now()`, because a decimal is refused, and never let it go backwards.
+          description: |
+            Whole milliseconds since the first typed character, so that key has 0.
+            Round it, because a decimal is refused, and never let it go backwards.
+            Use the `timeStamp` of the key's `keydown` event, not `performance.now()`
+            inside the handler: keys that queue up behind a busy moment would all get
+            one time, and 4 letters or spaces at one `t` reject the test.
           example: 1840
 
     Result:
@@ -627,7 +658,7 @@ components:
         is_personal_best: { type: boolean, example: true }
         rank:
           type: [integer, 'null']
-          description: All-time rank for this duration; null if outside the top 50 or rejected.
+          description: All-time rank for this duration, returned by `/finish`. Null if outside the top 50 or rejected, and always null in `/me/tests`.
           example: 4
         reject_reason: { type: [string, 'null'], example: null }
         finished_at: { type: string, format: date-time }
@@ -717,6 +748,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ValidationError' }
+    NoWords:
+      description: The server has no words to give yet; try again later
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     TooManyRequests:
       description: Rate limit hit; see the Retry-After header
       content:

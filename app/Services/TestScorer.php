@@ -62,6 +62,31 @@ class TestScorer
     public const float ROBOTIC_SHARE_OF_SAME_GAPS = 0.9;
 
     /**
+     * Reject when the two most common gaps between keys make up this share of
+     * all gaps. A script alternating two fixed gaps gets through the check
+     * above, because the gaps are not close to each other. People spread over
+     * many values: simulated typists reached 0.14 on a browser's 1ms clock,
+     * 0.54 on an 8ms clock, 0.83 on 16ms and 0.94 on 33ms, while a script
+     * scores 1. See TestScorerHonestTypingTest.
+     */
+    public const float ROBOTIC_SHARE_OF_TWO_GAPS = 0.95;
+
+    /**
+     * The most letters and spaces one moment can hold. A key that types two
+     * letters sends 2 entries at one time, and a coarse clock can put the next
+     * key on the same tick, so 3 is honest. A script sending 3 at a time at a
+     * fixed pace still fails the check on two gaps.
+     */
+    public const int MAX_PRESSES_AT_ONE_TIME = 3;
+
+    /**
+     * A test with no key pressed in this many seconds before its end is
+     * rejected as AFK. Monkeytype's last five seconds count only typed text,
+     * but here Backspace counts too, because the person is clearly present.
+     */
+    public const int AFK_SECONDS = 5;
+
+    /**
      * How many keys in a row the speed check looks at.
      */
     public const int BURST_KEYS = 20;
@@ -128,7 +153,7 @@ class TestScorer
             rejectReason: $this->rejectReason(
                 $characters,
                 $pressesPerMinute,
-                array_column($typingKeystrokes, 't'),
+                $typingKeystrokes,
                 array_column($inTime, 't'),
                 $this->burstTimes($inTime),
                 $durationSeconds,
@@ -314,19 +339,22 @@ class TestScorer
      * robotic rhythm either.
      *
      * @param  array{correct: int, matching: int, incorrect: int, extra: int, missed: int}  $characters
-     * @param  list<int>  $times  When each key that typed or erased was pressed.
-     * @param  list<int>  $scoredTimes  The same, for keys pressed within the test.
-     * @param  list<int>  $burstTimes  The scored keys that the speed check reads.
+     * @param  list<array{k: string, t: int}>  $typingKeystrokes  Each key that typed or erased.
+     * @param  list<int>  $scoredTimes  When each of those was pressed, for keys within the test.
+     * @param  list<int>  $burstTimes  The scored keys that fingers pressed one by one.
      */
-    private function rejectReason(array $characters, float $pressesPerMinute, array $times, array $scoredTimes, array $burstTimes, int $durationSeconds, int $elapsedMilliseconds): ?RejectReason
+    private function rejectReason(array $characters, float $pressesPerMinute, array $typingKeystrokes, array $scoredTimes, array $burstTimes, int $durationSeconds, int $elapsedMilliseconds): ?RejectReason
     {
         return match (true) {
             $elapsedMilliseconds > ($durationSeconds + self::LATE_GRACE_SECONDS) * 1000 => RejectReason::FinishedTooLate,
             $elapsedMilliseconds < ($durationSeconds - self::EARLY_GRACE_SECONDS) * 1000 => RejectReason::FinishedTooEarly,
-            $this->isOutOfOrder($times), $this->hasImpossibleBurst($burstTimes) => RejectReason::ImpossibleTiming,
+            $this->isOutOfOrder(array_column($typingKeystrokes, 't')),
+            $this->hasCrowdedMoment($typingKeystrokes),
+            $this->hasImpossibleBurst($burstTimes) => RejectReason::ImpossibleTiming,
             $this->doesNotMatch($characters) => RejectReason::WordsMismatch,
             $pressesPerMinute > self::MAX_WPM => RejectReason::WpmTooHigh,
-            $this->looksRobotic($scoredTimes) => RejectReason::RoboticTiming,
+            $this->looksRobotic($scoredTimes), $this->isBuiltFromTwoGaps($burstTimes) => RejectReason::RoboticTiming,
+            $this->wentAfk($scoredTimes, $durationSeconds) => RejectReason::Afk,
             default => null,
         };
     }
@@ -342,6 +370,19 @@ class TestScorer
         sort($sortedTimes);
 
         return $times !== $sortedTimes;
+    }
+
+    /**
+     * Check whether too many letters and spaces landed on one millisecond.
+     * Ctrl+Backspace sends many Backspaces at once, so they do not count.
+     *
+     * @param  list<array{k: string, t: int}>  $typingKeystrokes
+     */
+    private function hasCrowdedMoment(array $typingKeystrokes): bool
+    {
+        $presses = array_filter($typingKeystrokes, fn (array $keystroke): bool => $keystroke['k'] !== self::BACKSPACE);
+
+        return $presses !== [] && max(array_count_values(array_column($presses, 't'))) > self::MAX_PRESSES_AT_ONE_TIME;
     }
 
     /**
@@ -409,11 +450,7 @@ class TestScorer
      */
     private function looksRobotic(array $times): bool
     {
-        $gaps = [];
-
-        for ($index = 1; $index < count($times); $index++) {
-            $gaps[] = $times[$index] - $times[$index - 1];
-        }
+        $gaps = $this->gaps($times);
 
         if (count($gaps) < self::MIN_GAPS_FOR_ROBOT_CHECK) {
             return false;
@@ -425,5 +462,54 @@ class TestScorer
         $sameGaps = array_filter($gaps, fn (int $gap): bool => abs($gap - $medianGap) <= $tolerance);
 
         return count($sameGaps) / count($gaps) >= self::ROBOTIC_SHARE_OF_SAME_GAPS;
+    }
+
+    /**
+     * Check whether nearly every gap is one of two exact lengths, however far
+     * apart they are. It reads only the keys fingers press one by one, because
+     * a held key repeats at one exact rate and Ctrl+Backspace has no gaps.
+     *
+     * @param  list<int>  $times
+     */
+    private function isBuiltFromTwoGaps(array $times): bool
+    {
+        $gaps = $this->gaps($times);
+
+        if (count($gaps) < self::MIN_GAPS_FOR_ROBOT_CHECK) {
+            return false;
+        }
+
+        $occurrences = array_count_values($gaps);
+        rsort($occurrences);
+
+        return array_sum(array_slice($occurrences, 0, 2)) / count($gaps) >= self::ROBOTIC_SHARE_OF_TWO_GAPS;
+    }
+
+    /**
+     * Check whether the last seconds of the test had no key in them. A pause
+     * earlier in the test is fine.
+     *
+     * @param  list<int>  $scoredTimes
+     */
+    private function wentAfk(array $scoredTimes, int $durationSeconds): bool
+    {
+        return $scoredTimes === [] || max($scoredTimes) < ($durationSeconds - self::AFK_SECONDS) * 1000;
+    }
+
+    /**
+     * The time between each key and the one before it.
+     *
+     * @param  list<int>  $times
+     * @return list<int>
+     */
+    private function gaps(array $times): array
+    {
+        $gaps = [];
+
+        for ($index = 1; $index < count($times); $index++) {
+            $gaps[] = $times[$index] - $times[$index - 1];
+        }
+
+        return $gaps;
     }
 }

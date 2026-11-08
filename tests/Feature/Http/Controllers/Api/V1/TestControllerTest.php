@@ -2,10 +2,12 @@
 
 use App\Enums\RejectReason;
 use App\Enums\TestStatus;
+use App\Exceptions\TestExpired;
 use App\Models\Test;
 use App\Models\User;
 use App\Models\Word;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 
@@ -63,6 +65,18 @@ it('takes the words from the server and ignores a start time in the request', fu
     expect($test->words)->not->toBe(['ئاو'])
         ->and($test->started_at)->toBeNull();
 });
+
+it('answers 503 and creates nothing when no words have been seeded', function (string $language, string $message) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $response = $this->withHeader('Accept-Language', $language)->postJson('/api/v1/tests', ['duration' => 15]);
+
+    $response->assertServiceUnavailable()->assertExactJson(['message' => $message]);
+    expect(Test::query()->count())->toBe(0);
+})->with([
+    'English' => ['en', 'No words are available right now. Please try again later.'],
+    'Kurdish by default' => ['', 'لە ئێستادا هیچ وشەیەک بەردەست نییە. تکایە دواتر هەوڵ بدەرەوە.'],
+]);
 
 it('answers 401 when a guest starts a test', function () {
     $response = $this->postJson('/api/v1/tests', ['duration' => 15]);
@@ -176,6 +190,59 @@ it('answers 409 when the test to start is already finished', function () {
     expect($test->refresh()->started_at->toDateTimeString())->toBe('2026-11-05 12:00:00');
 });
 
+it('answers 410 and leaves the test unstarted when its words waited over 10 minutes', function (string $language, string $message) {
+    Carbon::setTestNow('2026-11-05 12:00:00.000');
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+
+    Carbon::setTestNow('2026-11-05 12:10:00.001');
+    $response = $this->withHeader('Accept-Language', $language)->postJson("/api/v1/tests/{$test->id}/start");
+
+    $response->assertGone()->assertExactJson(['message' => $message]);
+    $test->refresh();
+    expect($test->status)->toBe(TestStatus::Ready)
+        ->and($test->started_at)->toBeNull();
+})->with([
+    'English' => ['en', 'This test has expired. Please get new words.'],
+    'Kurdish by default' => ['', 'کاتی ئەم تاقیکردنەوەیە بەسەرچووە. تکایە وشەی نوێ وەربگرە.'],
+]);
+
+it('does not report an expired test, because a tab left open is normal use', function () {
+    Exceptions::fake();
+    Carbon::setTestNow('2026-11-05 12:00:00.000');
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+
+    Carbon::setTestNow('2026-11-05 12:10:00.001');
+    $this->postJson("/api/v1/tests/{$test->id}/start")->assertGone();
+
+    Exceptions::assertNotReported(TestExpired::class);
+});
+
+it('still starts a test exactly 10 minutes after it was created', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00.000');
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+
+    Carbon::setTestNow('2026-11-05 12:10:00.000');
+    $response = $this->postJson("/api/v1/tests/{$test->id}/start");
+
+    $response->assertOk();
+});
+
+it('keeps answering a repeat start of an old test that did start in time', function () {
+    Carbon::setTestNow('2026-11-05 12:00:00');
+    $test = Test::factory()->ready()->create();
+    Sanctum::actingAs($test->user);
+    Carbon::setTestNow('2026-11-05 12:09:00');
+    $this->postJson("/api/v1/tests/{$test->id}/start")->assertOk();
+
+    Carbon::setTestNow('2026-11-05 12:30:00');
+    $response = $this->postJson("/api/v1/tests/{$test->id}/start");
+
+    $response->assertOk()->assertJsonPath('data.started_at', '2026-11-05T12:09:00+00:00');
+});
+
 it('allows 60 new tests a minute per user and answers 429 after that', function () {
     Carbon::setTestNow('2026-11-05 12:00:00');
     Word::factory()->create();
@@ -232,7 +299,7 @@ it('finishes a correct test and checks the WPM math, spaces included', function 
         'correct_chars' => 220,
         'incorrect_chars' => 0,
         'is_personal_best' => true,
-        'rank' => null,
+        'rank' => 1,
         'reject_reason' => null,
         'finished_at' => '2026-11-05T12:00:30+00:00',
     ]]);
@@ -306,6 +373,24 @@ it('rejects robot keystrokes', function () {
         ->assertJsonPath('data.reject_reason', 'The keystrokes look automated.');
     expect($test->refresh()->reject_reason)->toBe(RejectReason::RoboticTiming);
 });
+
+it('rejects a test that stopped before its last 5 seconds and explains why', function (string $language, string $message) {
+    $user = User::factory()->create();
+    $keystrokes = humanKeystrokes('کتێب ئاو جوان', 9);
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+
+    $response = $this->withHeader('Accept-Language', $language)
+        ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => $keystrokes]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.status', 'rejected')
+        ->assertJsonPath('data.reject_reason', $message);
+    expect($test->refresh()->reject_reason)->toBe(RejectReason::Afk);
+})->with([
+    'English' => ['en', 'No key was pressed in the last seconds of the test.'],
+    'Kurdish by default' => ['', 'لە کۆتایی تاقیکردنەوەکەدا هیچ کلیلێکت لێ نەدا.'],
+]);
 
 it('accepts a result at either edge of the time window', function (float $seconds) {
     $user = User::factory()->create();
