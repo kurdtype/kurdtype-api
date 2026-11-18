@@ -5,6 +5,7 @@ use App\Models\User;
 use App\Services\LeaderboardService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -71,4 +72,24 @@ function rankUser(User $user, float $wpm, int $duration = 15, string $finishedAt
     app(LeaderboardService::class)->record($test);
 
     return $test;
+}
+
+/**
+ * Each user's WPM on a board, best first, read back from the packed scores.
+ *
+ * @return array<int, float>
+ */
+function boardWpms(string $key): array
+{
+    $leaderboard = app(LeaderboardService::class);
+
+    return array_map(fn (string|float $score): float => $leaderboard->wpmFromScore((float) $score), Redis::zrevrange($key, 0, -1, true));
+}
+
+/**
+ * One user's WPM on a board, or null when they are not on it.
+ */
+function boardWpm(string $key, int $userId): ?float
+{
+    return boardWpms($key)[$userId] ?? null;
 }

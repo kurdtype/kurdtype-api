@@ -6,14 +6,15 @@ use App\Enums\LeaderboardPeriod;
 use App\Events\LeaderboardUpdated;
 use App\Models\Test;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Redis;
 
 /**
  * Keeps the leaderboards in Redis sorted sets, one for all time and one for
  * each day per test length. The member is the user id and the score is their
- * best WPM. Everything else on a row comes from the tests table.
+ * best WPM with the time they first reached it, packed by scoreFor(). Everything
+ * else on a row comes from the tests table.
  *
  * People without a username stay off the boards, because a row must show a
  * name. Choosing a name adds the scores they already earned.
@@ -42,6 +43,13 @@ class LeaderboardService
     private const int REBUILT_PAST_DAYS = 2;
 
     /**
+     * How far a score shifts WPM, in hundredths, to make room for the time.
+     * Unix seconds fit below it until the year 2286, and 300 WPM shifted by it
+     * stays a whole number that a double holds exactly.
+     */
+    private const int TIME_SLOTS = 10_000_000_000;
+
+    /**
      * Put a completed test on its boards.
      *
      * @return int|null The user's all-time rank for this test length, or null outside the top 50.
@@ -52,8 +60,10 @@ class LeaderboardService
             return null;
         }
 
-        $this->store($test->duration_s, LeaderboardPeriod::Daily, $this->dayOf($test->finished_at), $test->user_id, $test->wpm);
-        $rank = $this->store($test->duration_s, LeaderboardPeriod::All, null, $test->user_id, $test->wpm);
+        $score = $this->scoreFor($test->wpm, $test->finished_at);
+
+        $this->store($test->duration_s, LeaderboardPeriod::Daily, $this->dayOf($test->finished_at), $test->user_id, $score);
+        $rank = $this->store($test->duration_s, LeaderboardPeriod::All, null, $test->user_id, $score);
 
         return $rank <= self::TOP_SIZE ? $rank : null;
     }
@@ -63,14 +73,14 @@ class LeaderboardService
      */
     public function addExistingScores(User $user): void
     {
-        foreach ($this->bestScores(userId: $user->id) as $score) {
-            $this->store($score->duration_s, LeaderboardPeriod::All, null, $user->id, (float) $score->best);
+        foreach ($this->bestTestsPerBoard(userId: $user->id) as $best) {
+            $this->store($best->duration_s, LeaderboardPeriod::All, null, $user->id, $this->scoreFor($best->wpm, $best->finished_at));
         }
 
         [$startOfToday, $startOfTomorrow] = $this->dayBounds($this->today());
 
-        foreach ($this->bestScores($startOfToday, $startOfTomorrow, $user->id) as $score) {
-            $this->store($score->duration_s, LeaderboardPeriod::Daily, $this->today(), $user->id, (float) $score->best);
+        foreach ($this->bestTestsPerBoard($startOfToday, $startOfTomorrow, $user->id) as $best) {
+            $this->store($best->duration_s, LeaderboardPeriod::Daily, $this->today(), $user->id, $this->scoreFor($best->wpm, $best->finished_at));
         }
     }
 
@@ -128,8 +138,8 @@ class LeaderboardService
             $boards[$this->key($duration, null)] = [];
         }
 
-        foreach ($this->bestScores() as $score) {
-            $boards[$this->key($score->duration_s, null)][$score->user_id] = (float) $score->best;
+        foreach ($this->bestTestsPerBoard() as $best) {
+            $boards[$this->key($best->duration_s, null)][$best->user_id] = $this->scoreFor($best->wpm, $best->finished_at);
         }
 
         foreach (range(0, self::REBUILT_PAST_DAYS) as $daysAgo) {
@@ -140,8 +150,8 @@ class LeaderboardService
                 $boards[$this->key($duration, $date)] = [];
             }
 
-            foreach ($this->bestScores($startOfDay, $startOfNextDay) as $score) {
-                $boards[$this->key($score->duration_s, $date)][$score->user_id] = (float) $score->best;
+            foreach ($this->bestTestsPerBoard($startOfDay, $startOfNextDay) as $best) {
+                $boards[$this->key($best->duration_s, $date)][$best->user_id] = $this->scoreFor($best->wpm, $best->finished_at);
             }
         }
 
@@ -162,6 +172,24 @@ class LeaderboardService
     public function key(int $duration, ?string $date): string
     {
         return $date === null ? "lb:{$duration}:all" : "lb:{$duration}:day:{$date}";
+    }
+
+    /**
+     * The sorted-set score for a WPM reached at a moment. Higher WPM always
+     * scores higher, and for the same WPM an earlier moment scores higher, so
+     * whoever reached a speed first ranks first and ZADD GT keeps their time.
+     */
+    public function scoreFor(float $wpm, Carbon $achievedAt): float
+    {
+        return round($wpm * 100) * self::TIME_SLOTS + (self::TIME_SLOTS - 1 - $achievedAt->getTimestamp());
+    }
+
+    /**
+     * The WPM a sorted-set score holds.
+     */
+    public function wpmFromScore(float $score): float
+    {
+        return intdiv((int) $score, self::TIME_SLOTS) / 100;
     }
 
     /**
@@ -203,12 +231,12 @@ class LeaderboardService
      *
      * @return int The rank on this board, counting from 1.
      */
-    private function store(int $duration, LeaderboardPeriod $period, ?string $date, int $userId, float $wpm): int
+    private function store(int $duration, LeaderboardPeriod $period, ?string $date, int $userId, float $score): int
     {
         $key = $this->key($duration, $date);
 
-        [$changed, $position] = Redis::transaction(function ($redis) use ($key, $period, $userId, $wpm): void {
-            $redis->zAdd($key, ['GT', 'CH'], $wpm, (string) $userId);
+        [$changed, $position] = Redis::transaction(function ($redis) use ($key, $period, $userId, $score): void {
+            $redis->zAdd($key, ['GT', 'CH'], $score, (string) $userId);
             $redis->zRevRank($key, (string) $userId);
 
             if ($period === LeaderboardPeriod::Daily) {
@@ -226,7 +254,7 @@ class LeaderboardService
     /**
      * Swap a whole board for new scores in one step.
      *
-     * @param  array<int, float>  $scores  Best WPM by user id.
+     * @param  array<int, float>  $scores  Score by user id, from scoreFor().
      */
     private function replaceBoard(string $key, array $scores): void
     {
@@ -234,7 +262,7 @@ class LeaderboardService
             $redis->del($key);
 
             foreach (array_chunk($scores, 1000, true) as $chunk) {
-                $redis->zAdd($key, ...collect($chunk)->flatMap(fn (float $wpm, int $userId): array => [$wpm, (string) $userId])->all());
+                $redis->zAdd($key, ...collect($chunk)->flatMap(fn (float $score, int $userId): array => [$score, (string) $userId])->all());
             }
 
             if ($scores !== [] && str_contains($key, ':day:')) {
@@ -244,22 +272,26 @@ class LeaderboardService
     }
 
     /**
-     * Each named user's best WPM per test length, optionally within a period.
+     * Each named user's best test per test length, optionally within a period.
+     * When two tests tie, the earlier one counts, as it does in bestTests().
      *
-     * @return Collection<int, object{duration_s: int, user_id: int, best: string}>
+     * @return Collection<int, Test>
      */
-    private function bestScores(?Carbon $from = null, ?Carbon $until = null, ?int $userId = null): Collection
+    private function bestTestsPerBoard(?Carbon $from = null, ?Carbon $until = null, ?int $userId = null): Collection
     {
-        return Test::query()
+        $rankedTests = Test::query()
             ->completed()
             ->join('users', 'users.id', '=', 'tests.user_id')
             ->whereNotNull('users.username')
             ->when($from !== null, fn ($query) => $query->where('tests.finished_at', '>=', $from)->where('tests.finished_at', '<', $until))
             ->when($userId !== null, fn ($query) => $query->where('tests.user_id', $userId))
-            ->groupBy('tests.duration_s', 'tests.user_id')
-            ->selectRaw('tests.duration_s, tests.user_id, MAX(tests.wpm) AS best')
-            ->toBase()
-            ->get();
+            ->select(['tests.duration_s', 'tests.user_id', 'tests.wpm', 'tests.finished_at'])
+            ->selectRaw('ROW_NUMBER() OVER (PARTITION BY tests.duration_s, tests.user_id ORDER BY tests.wpm DESC, tests.finished_at ASC) AS position_for_user');
+
+        return Test::query()
+            ->fromSub($rankedTests, 'tests')
+            ->where('position_for_user', 1)
+            ->get(['duration_s', 'user_id', 'wpm', 'finished_at']);
     }
 
     /**
@@ -267,7 +299,7 @@ class LeaderboardService
      * board. A user whose tests are gone is left out rather than shown half empty.
      *
      * @param  array<int, int>  $ranks  Rank by user id, best first.
-     * @param  array<int, float>  $scores  Score by user id.
+     * @param  array<int, float|string>  $scores  Sorted-set score by user id.
      * @return list<LeaderboardEntry>
      */
     private function entries(array $ranks, array $scores, int $duration, ?string $date): array
@@ -283,7 +315,7 @@ class LeaderboardService
                     rank: $rank,
                     username: $bestTest->user->username,
                     avatarUrl: $bestTest->user->avatarUrl(),
-                    wpm: (float) $scores[$userId],
+                    wpm: $this->wpmFromScore((float) $scores[$userId]),
                     accuracy: $bestTest->accuracy,
                     achievedAt: $bestTest->finished_at,
                 );
@@ -298,9 +330,9 @@ class LeaderboardService
      * earlier one counts, because a later test has to beat a best.
      *
      * @param  list<int>  $userIds
-     * @return \Illuminate\Database\Eloquent\Collection<int, Test>
+     * @return Collection<int, Test>
      */
-    private function bestTests(array $userIds, int $duration, ?string $date): \Illuminate\Database\Eloquent\Collection
+    private function bestTests(array $userIds, int $duration, ?string $date): Collection
     {
         [$from, $until] = $date === null ? [null, null] : $this->dayBounds($date);
 
