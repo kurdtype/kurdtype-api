@@ -2,6 +2,7 @@
 
 use App\Models\Test;
 use App\Models\User;
+use App\Services\LeaderboardService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Redis;
 
@@ -16,8 +17,8 @@ it('refills the all-time boards from completed tests after Redis is wiped', func
 
     $this->artisan('leaderboard:rebuild')->assertSuccessful();
 
-    expect(Redis::zrevrange('lb:15:all', 0, -1, true))->toBe([$first->id => 80.0])
-        ->and(Redis::zrevrange('lb:60:all', 0, -1, true))->toBe([$second->id => 70.0]);
+    expect(boardWpms('lb:15:all'))->toBe([$first->id => 80.0])
+        ->and(boardWpms('lb:60:all'))->toBe([$second->id => 70.0]);
 });
 
 it('rebuilds the daily boards in Baghdad days, and only those still alive', function () {
@@ -30,8 +31,8 @@ it('rebuilds the daily boards in Baghdad days, and only those still alive', func
 
     $this->artisan('leaderboard:rebuild')->assertSuccessful();
 
-    expect(Redis::zscore('lb:15:day:2026-11-09', (string) $user->id))->toBe(60.0)
-        ->and(Redis::zscore('lb:15:day:2026-11-10', (string) $user->id))->toBe(50.0)
+    expect(boardWpm('lb:15:day:2026-11-09', $user->id))->toBe(60.0)
+        ->and(boardWpm('lb:15:day:2026-11-10', $user->id))->toBe(50.0)
         ->and(Redis::exists('lb:15:day:2026-11-07'))->toBe(0)
         ->and(Redis::ttl('lb:15:day:2026-11-10'))->toBeGreaterThan(172790)->toBeLessThanOrEqual(172800);
 });
@@ -39,12 +40,12 @@ it('rebuilds the daily boards in Baghdad days, and only those still alive', func
 it('lets the database win over what Redis held', function () {
     $user = User::factory()->create();
     Test::factory()->for($user)->completed(60.0)->create();
-    Redis::zadd('lb:15:all', 999.0, (string) $user->id);
-    Redis::zadd('lb:15:all', 500.0, '999999');
+    Redis::zadd('lb:15:all', app(LeaderboardService::class)->scoreFor(999.0, now()), (string) $user->id);
+    Redis::zadd('lb:15:all', app(LeaderboardService::class)->scoreFor(500.0, now()), '999999');
 
     $this->artisan('leaderboard:rebuild')->assertSuccessful();
 
-    expect(Redis::zrevrange('lb:15:all', 0, -1, true))->toBe([$user->id => 60.0]);
+    expect(boardWpms('lb:15:all'))->toBe([$user->id => 60.0]);
 });
 
 it('keeps scores of users who have no Redis entry and adds them to those who do', function () {
@@ -55,7 +56,7 @@ it('keeps scores of users who have no Redis entry and adds them to those who do'
 
     $this->artisan('leaderboard:rebuild')->assertSuccessful();
 
-    expect(Redis::zrevrange('lb:15:all', 0, -1, true))->toBe([$missing->id => 90.0, $alreadyThere->id => 70.0]);
+    expect(boardWpms('lb:15:all'))->toBe([$missing->id => 90.0, $alreadyThere->id => 70.0]);
 });
 
 it('leaves out people without a username', function () {
@@ -64,4 +65,16 @@ it('leaves out people without a username', function () {
     $this->artisan('leaderboard:rebuild')->assertSuccessful();
 
     expect(Redis::exists('lb:15:all'))->toBe(0);
+});
+
+it('ranks whoever reached a tied speed first above the others after a rebuild', function () {
+    $early = User::factory()->create();
+    $late = User::factory()->create();
+    Test::factory()->for($late)->completed(80.0)->create(['finished_at' => '2026-11-05 12:05:00']);
+    Test::factory()->for($early)->completed(80.0)->create(['finished_at' => '2026-11-05 12:10:00']);
+    Test::factory()->for($early)->completed(80.0)->create(['finished_at' => '2026-11-05 12:00:00']);
+
+    $this->artisan('leaderboard:rebuild')->assertSuccessful();
+
+    expect(array_keys(boardWpms('lb:15:all')))->toBe([$early->id, $late->id]);
 });

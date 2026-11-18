@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: KurdType API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     The contract between the KurdType backend (Laravel, Alwand) and the
     frontend (React, Mohammed). If something here changes, both sides must
@@ -186,6 +186,7 @@ paths:
         JPG, PNG or WebP, at most 2 MB and 20 million pixels. The server crops
         the middle to a square, resizes it to 256 x 256 WebP and returns the user
         with the new `avatar_url`. A picture that cannot be read answers 422.
+        Rate limited: 5 per minute per user.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -315,6 +316,7 @@ paths:
         The server stores the words, so the result can be checked on finish.
         The clock does not start here: the person can look at the words for up
         to 10 minutes. See `POST /tests/{id}/start`.
+        Rate limited: 60 per minute per user.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -367,6 +369,8 @@ paths:
         Words that wait over 10 minutes for their first character expire: a
         first start then answers 410 and the test stays unstarted, so fetch new
         words with `POST /tests`. A test that did start in time is not affected.
+
+        Rate limited: 30 per minute per user.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -423,6 +427,14 @@ paths:
         - A test that earns no correct characters is rejected.
         - A test with no letter, space or Backspace in its last 5 seconds is
           rejected as AFK. A pause earlier in the test is fine.
+
+        Sending `/finish` again for a test that already has a result answers 200
+        with the saved result, so it is safe to retry after a lost answer. The
+        keystrokes of a repeat are ignored and nothing is scored again.
+        `is_personal_best` is the same as the first time, and `rank` is the
+        current all-time rank.
+
+        Rate limited: 30 per minute per user.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -443,7 +455,7 @@ paths:
                   items: { $ref: '#/components/schemas/Keystroke' }
       responses:
         '200':
-          description: Checked result
+          description: Checked result, or the saved result when the test was already finished
           content:
             application/json:
               schema:
@@ -454,7 +466,7 @@ paths:
         '403': { $ref: '#/components/responses/TestForbidden' }
         '404': { $ref: '#/components/responses/TestNotFound' }
         '409':
-          description: Test already finished, or its clock was never started
+          description: The test's clock was never started
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -473,6 +485,10 @@ paths:
 
         A `daily` board covers one day, midnight to midnight in Asia/Baghdad.
         People join a board once they have a username.
+
+        Each person appears once, with their best WPM on that board. When two
+        people have the same WPM, whoever reached it first ranks higher
+        (`achieved_at`). Tying your own best does not change your `achieved_at`.
       parameters:
         - in: query
           name: duration
@@ -518,16 +534,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  data:
-                    type: object
-                    properties:
-                      username: { type: string, example: ئالوەند }
-                      avatar_url: { $ref: '#/components/schemas/AvatarUrl' }
-                      joined_at: { type: string, format: date-time }
-                      tests_completed: { type: integer, example: 214 }
-                      bests:
-                        type: array
-                        items: { $ref: '#/components/schemas/PersonalBest' }
+                  data: { $ref: '#/components/schemas/PublicProfile' }
         '404':
           description: No such user
           content:
@@ -631,6 +638,7 @@ components:
 
     Result:
       type: object
+      required: [id, duration, status, wpm, raw_wpm, accuracy, correct_chars, incorrect_chars, is_personal_best, rank, reject_reason, finished_at]
       properties:
         id: { type: string, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
         duration: { $ref: '#/components/schemas/Duration' }
@@ -660,8 +668,23 @@ components:
           type: [integer, 'null']
           description: All-time rank for this duration, returned by `/finish`. Null if outside the top 50 or rejected, and always null in `/me/tests`.
           example: 4
-        reject_reason: { type: [string, 'null'], example: null }
+        reject_reason:
+          type: [string, 'null']
+          description: Why the test was rejected, as a sentence in the requested language. Null when completed.
+          example: null
         finished_at: { type: string, format: date-time }
+
+    PublicProfile:
+      type: object
+      required: [username, avatar_url, joined_at, tests_completed, bests]
+      properties:
+        username: { type: string, example: ئالوەند }
+        avatar_url: { $ref: '#/components/schemas/AvatarUrl' }
+        joined_at: { type: string, format: date-time }
+        tests_completed: { type: integer, example: 214 }
+        bests:
+          type: array
+          items: { $ref: '#/components/schemas/PersonalBest' }
 
     PersonalBest:
       type: object

@@ -2,11 +2,13 @@
 
 use App\Enums\RejectReason;
 use App\Enums\TestStatus;
+use App\Events\LeaderboardUpdated;
 use App\Exceptions\TestExpired;
 use App\Models\Test;
 use App\Models\User;
 use App\Models\Word;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -499,28 +501,48 @@ it('answers 403 in Kurdish by default', function () {
     $response->assertForbidden()->assertExactJson(['message' => 'ڕێگەت پێ نادرێت ئەم کارە بکەیت.']);
 });
 
-it('answers 409 when the test is already finished and keeps the first result', function () {
+it('answers a repeat finish with the saved result and ignores its keystrokes', function () {
     $user = User::factory()->create();
     $test = testFinishedAfter(15, user: $user);
     Sanctum::actingAs($user);
     $url = "/api/v1/tests/{$test->id}/finish";
-    $this->postJson($url, ['keystrokes' => humanKeystrokes('کتێب')])->assertOk();
+    $firstResult = $this->postJson($url, ['keystrokes' => humanKeystrokes('کتێب')])->assertOk()->json();
+    Event::fake([LeaderboardUpdated::class]);
 
-    $response = $this->withHeader('Accept-Language', 'en')
-        ->postJson($url, ['keystrokes' => humanKeystrokes('کتێب ئاو جوان')]);
+    $response = $this->postJson($url, ['keystrokes' => humanKeystrokes('کتێب ئاو جوان')]);
 
-    $response->assertConflict()->assertExactJson(['message' => 'This test is already finished.']);
+    $response->assertOk()->assertExactJson($firstResult);
+    expect($firstResult['data']['rank'])->toBe(1);
     expect($test->refresh()->correct_chars)->toBe(4);
+    Event::assertNotDispatched(LeaderboardUpdated::class);
 });
 
-it('answers 409 in Kurdish by default', function () {
-    $test = Test::factory()->rejected()->create();
+it('keeps a personal best on a repeat finish after a better test', function () {
+    $user = User::factory()->create();
+    $test = testFinishedAfter(15, user: $user);
+    Sanctum::actingAs($user);
+    $url = "/api/v1/tests/{$test->id}/finish";
+    $this->postJson($url, ['keystrokes' => humanKeystrokes('کتێب ئاو جوان')])->assertJsonPath('data.is_personal_best', true);
+    $this->travel(1)->minute();
+    Test::factory()->for($user)->completed(200)->create(['duration_s' => 15]);
+
+    $response = $this->postJson($url, ['keystrokes' => []]);
+
+    $response->assertOk()->assertJsonPath('data.is_personal_best', true);
+});
+
+it('answers a repeat finish of a rejected test with its reason in Kurdish by default', function () {
+    $test = Test::factory()->rejected()->create(['reject_reason' => RejectReason::Afk]);
     Sanctum::actingAs($test->user);
 
     $response = $this->withHeader('Accept-Language', '')
         ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => []]);
 
-    $response->assertConflict()->assertExactJson(['message' => 'ئەم تاقیکردنەوەیە پێشتر تەواو بووە.']);
+    $response->assertOk()
+        ->assertJsonPath('data.status', 'rejected')
+        ->assertJsonPath('data.reject_reason', 'لە کۆتایی تاقیکردنەوەکەدا هیچ کلیلێکت لێ نەدا.')
+        ->assertJsonPath('data.is_personal_best', false)
+        ->assertJsonPath('data.rank', null);
     expect($test->refresh()->status)->toBe(TestStatus::Rejected);
 });
 

@@ -17,8 +17,8 @@ it('puts a completed test on the all-time and daily boards', function () {
 
     takeTest($user, 10, '2026-11-05 12:00:00')->assertOk()->assertJsonPath('data.rank', 1);
 
-    expect(Redis::zscore('lb:15:all', (string) $user->id))->toBe(40.0)
-        ->and(Redis::zscore('lb:15:day:2026-11-05', (string) $user->id))->toBe(40.0)
+    expect(boardWpm('lb:15:all', $user->id))->toBe(40.0)
+        ->and(boardWpm('lb:15:day:2026-11-05', $user->id))->toBe(40.0)
         ->and(Redis::exists('lb:30:all'))->toBe(0);
 });
 
@@ -27,12 +27,12 @@ it('only ever raises a score', function () {
 
     takeTest($user, 20, '2026-11-05 12:00:00')->assertOk();
     takeTest($user, 10, '2026-11-05 12:01:00')->assertOk();
-    expect(Redis::zscore('lb:15:all', (string) $user->id))->toBe(80.0)
-        ->and(Redis::zscore('lb:15:day:2026-11-05', (string) $user->id))->toBe(80.0);
+    expect(boardWpm('lb:15:all', $user->id))->toBe(80.0)
+        ->and(boardWpm('lb:15:day:2026-11-05', $user->id))->toBe(80.0);
 
     takeTest($user, 30, '2026-11-05 12:02:00')->assertOk();
-    expect(Redis::zscore('lb:15:all', (string) $user->id))->toBe(120.0)
-        ->and(Redis::zscore('lb:15:day:2026-11-05', (string) $user->id))->toBe(120.0);
+    expect(boardWpm('lb:15:all', $user->id))->toBe(120.0)
+        ->and(boardWpm('lb:15:day:2026-11-05', $user->id))->toBe(120.0);
 });
 
 it('lets a daily board expire 2 days after its last score', function () {
@@ -110,7 +110,7 @@ it('splits the days at midnight in Baghdad, not at midnight UTC', function (stri
 
     takeTest($user, 10, Carbon::parse($finishedAtUtc)->subSeconds(15)->toDateTimeString())->assertOk();
 
-    expect(Redis::zscore($key, (string) $user->id))->toBe(40.0);
+    expect(boardWpm($key, $user->id))->toBe(40.0);
 })->with([
     'the last second of the day in Baghdad' => ['2026-11-05 20:59:59', 'lb:15:day:2026-11-05'],
     'the first second of the next day in Baghdad' => ['2026-11-05 21:00:00', 'lb:15:day:2026-11-06'],
@@ -147,6 +147,39 @@ it('shows the top scores, best first, exactly as the contract says', function ()
         ],
         'me' => null,
     ]);
+});
+
+it('ranks whoever reached a tied speed first above the others', function () {
+    $early = User::factory()->create();
+    $late = User::factory()->create();
+    Carbon::setTestNow('2026-11-05 13:00:00');
+    rankUser($late, 80.0, finishedAt: '2026-11-05 12:05:00');
+    rankUser($early, 80.0, finishedAt: '2026-11-05 12:00:00');
+    Sanctum::actingAs($late);
+
+    $response = $this->getJson('/api/v1/leaderboard?duration=15&period=all');
+
+    $response->assertOk()
+        ->assertJsonPath('data.0.username', $early->username)
+        ->assertJsonPath('data.1.username', $late->username)
+        ->assertJsonPath('data.1.rank', 2)
+        ->assertJsonPath('me.rank', 2);
+});
+
+it('keeps the first time when someone ties their own best', function () {
+    $user = User::factory()->create();
+    $rival = User::factory()->create();
+    Carbon::setTestNow('2026-11-05 13:00:00');
+    rankUser($user, 80.0, finishedAt: '2026-11-05 12:00:00');
+    rankUser($rival, 80.0, finishedAt: '2026-11-05 12:02:00');
+    rankUser($user, 80.0, finishedAt: '2026-11-05 12:05:00');
+
+    $response = $this->getJson('/api/v1/leaderboard?duration=15&period=all');
+
+    $response->assertOk()
+        ->assertJsonPath('data.0.username', $user->username)
+        ->assertJsonPath('data.0.achieved_at', '2026-11-05T12:00:00+00:00')
+        ->assertJsonPath('data.1.username', $rival->username);
 });
 
 it('shows an empty board', function () {
@@ -286,8 +319,8 @@ it('leaves people without a username off the boards until they choose one', func
 
     $this->patchJson('/api/v1/me', ['username' => 'ئالوەند'])->assertOk();
 
-    expect(Redis::zscore('lb:15:all', (string) $user->id))->toBe(40.0)
-        ->and(Redis::zscore('lb:15:day:2026-11-05', (string) $user->id))->toBe(40.0);
+    expect(boardWpm('lb:15:all', $user->id))->toBe(40.0)
+        ->and(boardWpm('lb:15:day:2026-11-05', $user->id))->toBe(40.0);
     $this->getJson('/api/v1/leaderboard?duration=15&period=all')->assertJsonPath('data.0.username', 'ئالوەند');
 });
 
