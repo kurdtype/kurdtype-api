@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\TestStatus;
-use App\Exceptions\TestAlreadyFinished;
 use App\Exceptions\TestNotStarted;
 use App\Models\Test;
 use Illuminate\Support\Facades\DB;
@@ -22,13 +21,18 @@ class TestFinisher
      * The row stays locked until the result is saved. Two requests sent at the
      * same moment would otherwise both see `started` and both be scored.
      *
+     * Finishing it again returns the saved result unchanged, so a browser that
+     * retries after a lost answer gets the result instead of an error. The
+     * keystrokes of the repeat are ignored. Recording the same score again
+     * changes no board and broadcasts nothing, but it gives the rank and puts
+     * back a score that a Redis failure kept off the first time.
+     *
      * The leaderboard is updated only after the commit, so a rolled-back finish
      * cannot reach Redis. The result is safe by then, so a Redis failure is
      * reported and leaves the rank empty, and leaderboard:rebuild can repair it.
      *
      * @param  list<array{k: string, t: int}>  $keystrokes
      *
-     * @throws TestAlreadyFinished
      * @throws TestNotStarted
      */
     public function finish(Test $test, array $keystrokes): Test
@@ -41,7 +45,9 @@ class TestFinisher
             }
 
             if ($lockedTest->status !== TestStatus::Started) {
-                throw new TestAlreadyFinished;
+                $lockedTest->isPersonalBest = $this->wasPersonalBest($lockedTest);
+
+                return $lockedTest;
             }
 
             $finishedAt = now();
@@ -82,5 +88,20 @@ class TestFinisher
         }
 
         return $finishedTest;
+    }
+
+    /**
+     * Whether a saved result beat every completed test of its length before it.
+     * Later tests are left out, so a repeat answers the same as the first time.
+     */
+    private function wasPersonalBest(Test $test): bool
+    {
+        return $test->status === TestStatus::Completed
+            && ! $test->user->tests()
+                ->completed()
+                ->where('duration_s', $test->duration_s)
+                ->where('finished_at', '<', $test->finished_at)
+                ->where('wpm', '>=', $test->wpm)
+                ->exists();
     }
 }
