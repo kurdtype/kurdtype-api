@@ -34,8 +34,8 @@ it('counts the day by Baghdad time', function () {
     expect((int) Redis::get('stats:views:2026-11-20'))->toBe(1);
 });
 
-it('limits one IP to 10 visits a minute', function () {
-    foreach (range(1, 10) as $visit) {
+it('limits one IP to 60 visits a minute', function () {
+    foreach (range(1, 60) as $visit) {
         $this->postJson('/api/v1/visits')->assertNoContent();
     }
 

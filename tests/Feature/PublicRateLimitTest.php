@@ -2,10 +2,10 @@
 
 use App\Models\Word;
 
-it('limits one IP to 60 requests a minute across the public pages', function () {
+it('limits one IP to 600 requests a minute across the public pages', function () {
     Word::factory()->create();
 
-    foreach (range(1, 20) as $round) {
+    foreach (range(1, 200) as $round) {
         $this->getJson('/api/v1/words?count=10')->assertOk();
         $this->getJson('/api/v1/leaderboard?duration=15&period=all')->assertOk();
         $this->getJson('/api/v1/users/nobody')->assertNotFound();

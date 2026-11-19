@@ -51,6 +51,10 @@ class AppServiceProvider extends ServiceProvider
      *
      * The per-minute limits are keyed on the address and the IP together, so
      * a stranger cannot use up an owner's allowance from another network.
+     *
+     * Limits on an IP alone are generous, because Iraqi mobile networks and
+     * school labs put many people behind one shared address. The tight limits
+     * are the ones on an account, an address or a login.
      */
     private function configureRateLimiting(): void
     {
@@ -76,11 +80,11 @@ class AppServiceProvider extends ServiceProvider
 
             return [
                 Limit::perMinute(5)->by('login:'.(is_string($login) ? mb_strtolower(trim($login)) : '').'|'.$request->ip()),
-                Limit::perMinute(20)->by('login-ip:'.$request->ip()),
+                Limit::perMinute(100)->by('login-ip:'.$request->ip()),
             ];
         });
 
-        RateLimiter::for('visits', fn (Request $request): Limit => Limit::perMinute(10)->by('visits:'.$request->ip()));
+        RateLimiter::for('visits', fn (Request $request): Limit => Limit::perMinute(60)->by('visits:'.$request->ip()));
 
         RateLimiter::for('password-change', fn (Request $request): Limit => Limit::perMinute(5)->by($request->user()->id));
 
@@ -95,7 +99,7 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('test-finish', fn (Request $request): Limit => Limit::perMinute(10)->by($request->user()->id));
 
-        RateLimiter::for('public', fn (Request $request): Limit => Limit::perMinute(60)->by('public:'.$request->ip()));
+        RateLimiter::for('public', fn (Request $request): Limit => Limit::perMinute(600)->by('public:'.$request->ip()));
     }
 
     /**

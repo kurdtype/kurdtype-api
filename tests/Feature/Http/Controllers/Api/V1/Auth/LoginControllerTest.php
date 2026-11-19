@@ -116,9 +116,9 @@ it('limits one login from one IP to 5 tries a minute', function () {
     $this->postJson('/api/v1/auth/login', login('alwand'))->assertTooManyRequests()->assertHeader('Retry-After');
 });
 
-it('limits one IP to 20 tries a minute over many logins', function () {
-    foreach (range(1, 20) as $try) {
-        $this->postJson('/api/v1/auth/login', login("user{$try}"))->assertUnprocessable();
+it('limits one IP to 100 tries a minute over many logins', function () {
+    foreach (range(1, 100) as $try) {
+        $this->postJson('/api/v1/auth/login', ['login' => "user{$try}"])->assertUnprocessable();
     }
 
     $this->postJson('/api/v1/auth/login', login('someone'))->assertTooManyRequests();
