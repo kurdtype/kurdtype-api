@@ -1,8 +1,8 @@
 <?php
 
-use App\Exceptions\OtpDeliveryRefused;
 use App\Enums\CodeChannel;
 use App\Enums\CodePurpose;
+use App\Exceptions\OtpDeliveryRefused;
 use App\Jobs\SendVerificationCode;
 use App\Mail\VerificationCodeMail;
 use App\Services\OtpSender;
