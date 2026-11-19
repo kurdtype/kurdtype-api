@@ -1,6 +1,7 @@
 <?php
 
-use App\Models\OtpCode;
+use App\Models\User;
+use App\Models\VerificationCode;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
@@ -60,11 +61,13 @@ it('ignores the other forwarded headers even from Cloudflare', function () {
 
 it('keeps counting towards the IP limit when a visitor changes a spoofed address', function () {
     Queue::fake();
-    RateLimiter::increment('otp-sends-per-ip:'.VISITOR, 3600, OtpCode::MAX_SENDS_PER_IP_PER_HOUR);
+    fakeTurnstile();
+    User::factory()->create(['phone' => '9647501234567']);
+    RateLimiter::increment('codes-sent-per-ip:'.VISITOR, 3600, VerificationCode::MAX_SENDS_PER_IP_PER_HOUR);
 
     $response = $this->withServerVariables(['REMOTE_ADDR' => CLOUDFLARE_EDGE])->postJson(
-        '/api/v1/auth/otp/request',
-        ['phone' => '9647501234567'],
+        '/api/v1/auth/password/forgot',
+        ['phone' => '9647501234567', 'turnstile_token' => 'token'],
         ['X-Forwarded-For' => '9.9.9.9, '.VISITOR],
     );
 

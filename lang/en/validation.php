@@ -181,14 +181,23 @@ return [
     */
 
     'custom' => [
-        'phone' => [
-            'regex' => 'The phone must be an Iraqi mobile number starting with 9647.',
-        ],
         'code' => [
             'regex' => 'The code must be 6 digits.',
         ],
         'username' => [
-            'regex' => 'The username must be 3 to 20 characters: Kurdish or Latin letters, digits and _.',
+            'regex' => 'The username must be 3 to 20 characters, either Kurdish letters or Latin letters (not both), with digits and _ allowed.',
+            'reserved' => 'This username is reserved. Please choose another one.',
+            'cooldown' => 'You can change your username once every 30 days.',
+        ],
+        'email' => [
+            'unique' => 'This email already has an account. Log in, or reset your password.',
+        ],
+        'phone' => [
+            'regex' => 'The phone must be an Iraqi mobile number starting with 9647.',
+            'unique' => 'This phone number already has an account. Log in, or reset your password.',
+        ],
+        'turnstile_token' => [
+            'failed' => 'The bot check failed. Please try again.',
         ],
         'avatar' => [
             'max' => 'The picture must not be larger than 2 MB.',
@@ -211,6 +220,8 @@ return [
 
     'attributes' => [
         'username' => 'username',
+        'current_password' => 'current password',
+        'turnstile_token' => 'bot check',
         'avatar' => 'picture',
         'keystrokes.*' => 'keystroke',
         'keystrokes.*.k' => 'key',

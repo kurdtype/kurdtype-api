@@ -1,8 +1,8 @@
 <?php
 
-use App\Jobs\SendOtpCode;
-use App\Models\OtpCode;
+use App\Jobs\SendVerificationCode;
 use App\Models\User;
+use App\Models\VerificationCode;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
@@ -15,7 +15,7 @@ use Laravel\Sanctum\Sanctum;
 
 it('answers validation errors in Kurdish by default', function () {
     $response = $this->withHeader('Accept-Language', '')
-        ->postJson('/api/v1/auth/otp/request', ['phone' => '123']);
+        ->postJson('/api/v1/auth/verify', ['phone' => '123', 'code' => '123456']);
 
     $response->assertUnprocessable()
         ->assertJsonPath('message', 'ژمارەی مۆبایل دەبێت ژمارەیەکی عێراقی بێت و بە 9647 دەست پێ بکات.');
@@ -23,17 +23,17 @@ it('answers validation errors in Kurdish by default', function () {
 
 it('answers validation errors in English on request', function () {
     $response = $this->withHeader('Accept-Language', 'en')
-        ->postJson('/api/v1/auth/otp/request', ['phone' => '123']);
+        ->postJson('/api/v1/auth/verify', ['phone' => '123', 'code' => '123456']);
 
     $response->assertUnprocessable()
         ->assertJsonPath('message', 'The phone must be an Iraqi mobile number starting with 9647.');
 });
 
 it('translates every part of a message with several validation errors', function () {
-    $response = $this->withHeader('Accept-Language', 'ckb')->postJson('/api/v1/auth/otp/verify', []);
+    $response = $this->withHeader('Accept-Language', 'ckb')->postJson('/api/v1/auth/verify', ['phone' => '9647501234567']);
 
     $response->assertUnprocessable()
-        ->assertJsonPath('message', 'خانەی ژمارەی مۆبایل پێویستە. (و 1 هەڵەی تر)')
+        ->assertJsonPath('message', 'خانەی کۆد پێویستە.')
         ->assertJsonPath('errors.code', ['خانەی کۆد پێویستە.']);
 });
 
@@ -49,10 +49,10 @@ it('picks the language from the Accept-Language header', function (string $heade
 ]);
 
 it('answers a wrong code in Kurdish', function () {
-    $otpCode = OtpCode::factory()->create();
+    $verificationCode = VerificationCode::factory()->create();
 
     $response = $this->withHeader('Accept-Language', 'ckb')
-        ->postJson('/api/v1/auth/otp/verify', ['phone' => $otpCode->phone, 'code' => '000000']);
+        ->postJson('/api/v1/auth/verify', ['phone' => $verificationCode->destination, 'code' => '000000']);
 
     $response->assertUnprocessable()->assertExactJson([
         'message' => 'کۆدەکە هەڵەیە یان بەسەرچووە.',
@@ -62,11 +62,11 @@ it('answers a wrong code in Kurdish', function () {
 
 it('answers the rate limit in the requested language', function (string $language, string $expectedMessage) {
     foreach (range(1, 10) as $request) {
-        $this->postJson('/api/v1/auth/otp/verify', ['phone' => '9647501234567', 'code' => '000000']);
+        $this->postJson('/api/v1/auth/verify', ['phone' => '9647501234567', 'code' => '000000']);
     }
 
     $response = $this->withHeader('Accept-Language', $language)
-        ->postJson('/api/v1/auth/otp/verify', ['phone' => '9647501234567', 'code' => '000000']);
+        ->postJson('/api/v1/auth/verify', ['phone' => '9647501234567', 'code' => '000000']);
 
     $response->assertTooManyRequests()->assertExactJson(['message' => $expectedMessage]);
 })->with([
@@ -75,15 +75,16 @@ it('answers the rate limit in the requested language', function (string $languag
 ]);
 
 it('confirms a sent code in the requested language', function (string $language, string $expectedMessage) {
-    Queue::fake([SendOtpCode::class]);
+    Queue::fake([SendVerificationCode::class]);
+    fakeTurnstile();
 
     $response = $this->withHeader('Accept-Language', $language)
-        ->postJson('/api/v1/auth/otp/request', ['phone' => '9647501234567']);
+        ->postJson('/api/v1/auth/password/forgot', ['phone' => '9647501234567', 'turnstile_token' => 'token']);
 
     $response->assertAccepted()->assertJsonPath('message', $expectedMessage);
 })->with([
-    'Kurdish' => ['ckb', 'کۆدەکە لە واتسئاپ نێردرا.'],
-    'English' => ['en', 'Code sent on WhatsApp.'],
+    'Kurdish' => ['ckb', 'کۆدێکمان لە واتسئاپ بۆ نارد.'],
+    'English' => ['en', 'We sent a code on WhatsApp.'],
 ]);
 
 it('explains a bad username in the requested language', function (string $language, string $expectedMessage) {
@@ -93,8 +94,8 @@ it('explains a bad username in the requested language', function (string $langua
 
     $response->assertUnprocessable()->assertJsonPath('errors.username', [$expectedMessage]);
 })->with([
-    'Kurdish' => ['ckb', 'ناوی بەکارهێنەر دەبێت 3 تا 20 نووسە بێت: پیتی کوردی، پیتی لاتینی، ژمارە و _.'],
-    'English' => ['en', 'The username must be 3 to 20 characters: Kurdish or Latin letters, digits and _.'],
+    'Kurdish' => ['ckb', 'ناوی بەکارهێنەر دەبێت 3 تا 20 نووسە بێت، یان پیتی کوردی یان پیتی لاتینی (نەک هەردووکیان)، لەگەڵ ژمارە و _.'],
+    'English' => ['en', 'The username must be 3 to 20 characters, either Kurdish letters or Latin letters (not both), with digits and _ allowed.'],
 ]);
 
 it('answers 404 and 405 in the requested language', function (string $language, string $notFound, string $notAllowed) {

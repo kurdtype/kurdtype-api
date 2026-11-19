@@ -1,11 +1,17 @@
 <?php
 
+use App\Http\Controllers\Api\V1\Auth\ForgotPasswordController;
+use App\Http\Controllers\Api\V1\Auth\LoginController;
+use App\Http\Controllers\Api\V1\Auth\LogoutAllController;
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
-use App\Http\Controllers\Api\V1\Auth\RequestOtpController;
-use App\Http\Controllers\Api\V1\Auth\VerifyOtpController;
+use App\Http\Controllers\Api\V1\Auth\RegisterController;
+use App\Http\Controllers\Api\V1\Auth\ResendVerificationController;
+use App\Http\Controllers\Api\V1\Auth\ResetPasswordController;
+use App\Http\Controllers\Api\V1\Auth\VerifyController;
 use App\Http\Controllers\Api\V1\LeaderboardController;
 use App\Http\Controllers\Api\V1\MeAvatarController;
 use App\Http\Controllers\Api\V1\MeController;
+use App\Http\Controllers\Api\V1\MePasswordController;
 use App\Http\Controllers\Api\V1\MeSettingsController;
 use App\Http\Controllers\Api\V1\MeStatsController;
 use App\Http\Controllers\Api\V1\MeTestController;
@@ -21,17 +27,33 @@ Route::prefix('v1')->group(function (): void {
     Route::get('leaderboard', LeaderboardController::class)->name('leaderboard');
     Route::get('users/{username}', UserProfileController::class)->name('users.show');
 
-    Route::post('auth/otp/request', RequestOtpController::class)
-        ->middleware('throttle:otp-request')
-        ->name('auth.otp.request');
-    Route::post('auth/otp/verify', VerifyOtpController::class)
-        ->middleware('throttle:otp-verify')
-        ->name('auth.otp.verify');
+    Route::post('auth/register', RegisterController::class)
+        ->middleware('throttle:code-send')
+        ->name('auth.register');
+    Route::post('auth/verify', VerifyController::class)
+        ->middleware('throttle:code-check')
+        ->name('auth.verify');
+    Route::post('auth/verify/resend', ResendVerificationController::class)
+        ->middleware('throttle:code-send')
+        ->name('auth.verify.resend');
+    Route::post('auth/login', LoginController::class)
+        ->middleware('throttle:login')
+        ->name('auth.login');
+    Route::post('auth/password/forgot', ForgotPasswordController::class)
+        ->middleware('throttle:code-send')
+        ->name('auth.password.forgot');
+    Route::post('auth/password/reset', ResetPasswordController::class)
+        ->middleware('throttle:code-check')
+        ->name('auth.password.reset');
 
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::post('auth/logout', LogoutController::class)->name('auth.logout');
+        Route::post('auth/logout-all', LogoutAllController::class)->name('auth.logout-all');
         Route::get('me', [MeController::class, 'show'])->name('me.show');
         Route::patch('me', [MeController::class, 'update'])->name('me.update');
+        Route::put('me/password', MePasswordController::class)
+            ->middleware('throttle:password-change')
+            ->name('me.password');
         Route::post('me/avatar', [MeAvatarController::class, 'store'])
             ->middleware('throttle:avatar-upload')
             ->name('me.avatar.store');

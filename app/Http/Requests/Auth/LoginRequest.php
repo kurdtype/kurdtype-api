@@ -1,13 +1,15 @@
 <?php
 
-namespace App\Http\Requests;
+namespace App\Http\Requests\Auth;
 
-use App\Models\OtpCode;
+use App\Http\Requests\Concerns\ChecksTurnstile;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
-class VerifyOtpRequest extends FormRequest
+class LoginRequest extends FormRequest
 {
+    use ChecksTurnstile;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -24,8 +26,9 @@ class VerifyOtpRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'phone' => ['required', 'string', 'regex:'.OtpCode::PHONE_PATTERN],
-            'code' => ['required', 'string', 'regex:/^[0-9]{6}\z/'],
+            'login' => ['required', 'string', 'max:255'],
+            'password' => ['required', 'string', 'max:255'],
+            'turnstile_token' => $this->turnstileRules(),
         ];
     }
 }

@@ -10,7 +10,7 @@ use SensitiveParameter;
 /**
  * Sends the code over WhatsApp through OTPIQ.
  *
- * It makes one attempt and leaves retrying to SendOtpCode, so only one place
+ * It makes one attempt and leaves retrying to SendVerificationCode, so only one place
  * decides when to send again. OTPIQ has no idempotency key, so a retry here
  * could not be told apart from a second message.
  */
