@@ -8,7 +8,8 @@ use Illuminate\Translation\PotentiallyTranslatedString;
 
 /**
  * A new username: 3 to 20 characters from one alphabet, Sorani or Latin,
- * plus digits and underscore, and not one of the reserved names.
+ * plus digits and underscore, with at least one letter so it can never pass
+ * for a phone number at login, and not one of the reserved names.
  *
  * The value must already be normalised with User::normalizeUsername(), so
  * lookalike letters and Kurdish digits have their plain forms. Leaving out
@@ -40,7 +41,7 @@ class Username implements ValidationRule
      */
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        if (! is_string($value) || preg_match(self::PATTERN, $value) !== 1) {
+        if (! is_string($value) || preg_match(self::PATTERN, $value) !== 1 || preg_match('/\pL/u', $value) !== 1) {
             $fail('validation.custom.username.regex')->translate();
 
             return;

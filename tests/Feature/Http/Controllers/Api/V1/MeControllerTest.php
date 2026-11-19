@@ -19,6 +19,7 @@ it('returns the logged-in user in the contract shape with default settings', fun
         'phone_masked' => '96475*****567',
         'has_password' => true,
         'is_admin' => false,
+        'username_change_available_at' => null,
         'avatar_url' => null,
         'created_at' => now()->toIso8601String(),
         'settings' => [
@@ -26,7 +27,7 @@ it('returns the logged-in user in the contract shape with default settings', fun
             'duration' => 30,
             'theme' => 'dark',
             'font_size' => 28,
-            'sound' => false,
+            'sound' => true,
             'caret' => 'line',
         ],
     ]]);
@@ -129,7 +130,9 @@ it('lets a username change once every 30 days', function () {
     $user = User::factory()->create(['username' => 'alwand']);
     Sanctum::actingAs($user);
 
-    $this->patchJson('/api/v1/me', ['username' => 'first_change'])->assertOk();
+    $this->patchJson('/api/v1/me', ['username' => 'first_change'])
+        ->assertOk()
+        ->assertJsonPath('data.username_change_available_at', now()->addDays(30)->toIso8601String());
     expect($user->refresh()->username_changed_at->equalTo(now()))->toBeTrue();
 
     $this->travel(29)->days();
@@ -240,6 +243,8 @@ it('refuses a username that breaks the rules', function (mixed $username) {
     'Latin and Kurdish mixed' => ['alwandئالوەند'],
     'Arabic letter not in Sorani' => ['ثالوەند'],
     'reserved' => ['admin'],
+    'digits only' => ['07501234567'],
+    'digits and underscore only' => ['123_456'],
     'reserved in another case' => ['KurdType'],
     'reserved in Kurdish' => ['کوردتایپ'],
     'integer' => [12345],
