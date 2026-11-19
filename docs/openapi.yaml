@@ -1,15 +1,27 @@
 openapi: 3.1.0
 info:
   title: KurdType API
-  version: 1.1.0
+  version: 2.0.0
   description: |
     The contract between the KurdType backend (Laravel, Alwand) and the
     frontend (React, Mohammed). If something here changes, both sides must
     agree first, then this file is updated, then the code.
 
     - Sorani Kurdish only (Arabic script, right-to-left).
-    - Login is passwordless: a 6-digit code is sent on WhatsApp through OTPIQ.
+    - Accounts have a username and a password, and are tied to an email
+      address or an Iraqi WhatsApp number. A 6-digit code confirms the email
+      or number once, on sign-up. After that, log in from anywhere with the
+      email, number or username plus the password. A forgotten password is
+      reset with a new code. Codes go by email (Resend) or WhatsApp (OTPIQ).
+    - Accounts made before 2.0.0 have a phone number and no password. They
+      set one with `POST /auth/password/forgot` and `/auth/password/reset`.
+    - Sign-up, resend, login and forgot password need a Cloudflare Turnstile
+      token in `turnstile_token`. A missing or failed token answers 422 on
+      `turnstile_token`.
+    - Admins (`user.is_admin`) can use the `/admin` routes. An admin is made on
+      the server with `php artisan admin:grant`; no request can make one.
     - Guests can type (GET /words) but nothing about them is saved.
+    - The site sends `POST /visits` once per browser session, for the visitor count.
     - The interface is Kurdish by default with an English switch. Send
       `Accept-Language: ckb` (default) or `en` on every request; validation
       and error messages come back in that language.
@@ -31,6 +43,7 @@ tags:
   - name: Me
   - name: Tests
   - name: Public
+  - name: Admin
 
 security: []
 
@@ -49,84 +62,191 @@ paths:
                 properties:
                   status: { type: string, example: ok }
 
-  /auth/otp/request:
+  /auth/register:
     post:
       tags: [Auth]
-      summary: Send a 6-digit login code to a WhatsApp number
+      summary: Create an account and send a 6-digit code to confirm it
       description: |
-        Always answers 202, whether or not the number already has an account.
-        Rate limited: 3 per minute and 10 per hour per phone, and 200 codes sent per hour per IP.
-        Only a request that sends a code counts towards the IP limit.
+        Send exactly one of `email` or `phone`. The code goes by email, or on
+        WhatsApp for a phone number. The account cannot log in until
+        `POST /auth/verify` confirms the code.
+
+        An email or number that belongs to a confirmed account answers 422.
+        One that belongs to an unconfirmed account is taken over by this
+        request (new username and password, new code), so nobody can hold
+        someone else's address. Unconfirmed accounts are deleted after 24 hours.
+
+        Codes are limited per email or number: 3 per minute, 10 per hour and
+        10 per day. An address with 20 wrong codes in 24 hours is locked for
+        24 hours. There is also a limit per IP, and a total limit for the
+        whole site, after which everyone gets 429 for a while.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [phone]
+              required: [username, password, password_confirmation, turnstile_token]
               properties:
-                phone:
-                  $ref: '#/components/schemas/Phone'
+                email: { $ref: '#/components/schemas/Email' }
+                phone: { $ref: '#/components/schemas/Phone' }
+                username: { $ref: '#/components/schemas/Username' }
+                password: { $ref: '#/components/schemas/Password' }
+                password_confirmation: { type: string }
+                turnstile_token: { $ref: '#/components/schemas/TurnstileToken' }
       responses:
-        '202':
-          description: Code sent (or queued)
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  message: { type: string, example: Code sent on WhatsApp. }
-                  expires_in: { type: integer, description: Seconds until the code expires, example: 300 }
-                  resend_after: { type: integer, description: 'Seconds the site should wait before showing "Resend". This is guidance; the server only enforces the rate limits above.', example: 60 }
+        '202': { $ref: '#/components/responses/CodeSent' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
-  /auth/otp/verify:
+  /auth/verify:
     post:
       tags: [Auth]
-      summary: Trade the code for a token
+      summary: Confirm the sign-up code and log in
       description: |
-        Creates the account on first login (`is_new: true`, `user.username` is null;
-        the frontend should then ask for a username with PATCH /me).
-        Max 5 wrong tries per code, then a new code is needed.
+        Send the same `email` or `phone` used to sign up. Max 5 wrong tries per
+        code, then a new one is needed (`POST /auth/verify/resend`).
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [phone, code]
+              required: [code]
               properties:
-                phone:
-                  $ref: '#/components/schemas/Phone'
-                code:
-                  type: string
-                  pattern: '^[0-9]{6}$'
-                  example: '482913'
+                email: { $ref: '#/components/schemas/Email' }
+                phone: { $ref: '#/components/schemas/Phone' }
+                code: { $ref: '#/components/schemas/Code' }
       responses:
-        '200':
-          description: Logged in
+        '200': { $ref: '#/components/responses/LoggedIn' }
+        '422': { $ref: '#/components/responses/WrongCode' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/verify/resend:
+    post:
+      tags: [Auth]
+      summary: Send a new sign-up code
+      description: |
+        Always answers 202, so it cannot be used to find out who has signed up.
+        A code is sent only when an unconfirmed account has this address.
+        Same limits as `POST /auth/register`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [turnstile_token]
+              properties:
+                email: { $ref: '#/components/schemas/Email' }
+                phone: { $ref: '#/components/schemas/Phone' }
+                turnstile_token: { $ref: '#/components/schemas/TurnstileToken' }
+      responses:
+        '202': { $ref: '#/components/responses/CodeSent' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in with email, phone or username and the password
+      description: |
+        A wrong login and a wrong password get the same 422 on `login`, so the
+        answer never says which one was wrong.
+
+        A right password on an unconfirmed account answers 403 with
+        `needs_verification: true`, and a new code is sent. Show the code
+        screen and finish with `POST /auth/verify`.
+
+        Rate limited: 5 per minute per login and IP, and 20 per minute per IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password, turnstile_token]
+              properties:
+                login:
+                  type: string
+                  maxLength: 255
+                  description: An email, a phone number in the `Phone` format, or a username.
+                  example: ئالوەند
+                password: { type: string, maxLength: 255 }
+                turnstile_token: { $ref: '#/components/schemas/TurnstileToken' }
+      responses:
+        '200': { $ref: '#/components/responses/LoggedIn' }
+        '403':
+          description: Right password, but the account is not confirmed yet. A new code was sent.
           content:
             application/json:
               schema:
                 type: object
-                required: [token, user, is_new]
+                required: [message, needs_verification, channel]
                 properties:
-                  token:
-                    type: string
-                    description: 'Send as `Authorization: Bearer <token>` on every later request.'
-                    example: 12|Xc9vKq3pLmN8rT2wZ5yB7dF1hJ4kS6uA0eG
-                  user: { $ref: '#/components/schemas/User' }
-                  is_new: { type: boolean, example: true }
+                  message: { type: string }
+                  needs_verification: { type: boolean, const: true }
+                  channel: { $ref: '#/components/schemas/Channel' }
+                  email: { type: [string, 'null'], description: The account's email, to send back to /auth/verify. }
+                  phone: { type: [string, 'null'], description: The account's number, to send back to /auth/verify. }
         '422':
-          description: Wrong, expired or used code, or validation failed
+          description: Wrong login or password, or validation failed
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ValidationError' }
               example:
-                message: The code is wrong or expired.
+                message: The login or password is wrong.
                 errors:
-                  code: [The code is wrong or expired.]
+                  login: [The login or password is wrong.]
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/password/forgot:
+    post:
+      tags: [Auth]
+      summary: Send a code to reset the password
+      description: |
+        Always answers 202, whether or not the address has an account. A code
+        is sent only when it does. Accounts made before 2.0.0 have no password
+        and use this to set one. Same limits as `POST /auth/register`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [turnstile_token]
+              properties:
+                email: { $ref: '#/components/schemas/Email' }
+                phone: { $ref: '#/components/schemas/Phone' }
+                turnstile_token: { $ref: '#/components/schemas/TurnstileToken' }
+      responses:
+        '202': { $ref: '#/components/responses/CodeSent' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Set a new password with the reset code, and log in
+      description: |
+        Also confirms the address, and logs out every other device.
+        Max 5 wrong tries per code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, password, password_confirmation]
+              properties:
+                email: { $ref: '#/components/schemas/Email' }
+                phone: { $ref: '#/components/schemas/Phone' }
+                code: { $ref: '#/components/schemas/Code' }
+                password: { $ref: '#/components/schemas/Password' }
+                password_confirmation: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/LoggedIn' }
+        '422': { $ref: '#/components/responses/WrongCode' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /auth/logout:
@@ -136,6 +256,15 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         '204': { description: Logged out }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /auth/logout-all:
+    post:
+      tags: [Auth]
+      summary: Log out on every device, this one included
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Every token deleted }
         '401': { $ref: '#/components/responses/Unauthenticated' }
 
   /me:
@@ -156,6 +285,10 @@ paths:
     patch:
       tags: [Me]
       summary: Set or change the username
+      description: |
+        The username can change once every 30 days; sooner answers 422 on
+        `username`. Setting it for the first time (an old account with none) is
+        always allowed.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -178,12 +311,37 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationError' }
 
+  /me/password:
+    put:
+      tags: [Me]
+      summary: Change the password
+      description: |
+        `current_password` is required when the account already has a password
+        (`user.has_password`). Logs out every other device; this token keeps working.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, password_confirmation]
+              properties:
+                current_password: { type: string, maxLength: 255 }
+                password: { $ref: '#/components/schemas/Password' }
+                password_confirmation: { type: string }
+      responses:
+        '204': { description: Password changed }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /me/avatar:
     post:
       tags: [Me]
       summary: Upload or replace the profile picture
       description: |
-        JPG, PNG or WebP, at most 2 MB and 20 million pixels. The server crops
+        JPG, PNG or WebP, at most 2 MB and 12 million pixels. The server crops
         the middle to a square, resizes it to 256 x 256 WebP and returns the user
         with the new `avatar_url`. A picture that cannot be read answers 422.
         Rate limited: 5 per minute per user.
@@ -288,7 +446,9 @@ paths:
     get:
       tags: [Public]
       summary: Random Kurdish words (used by guests)
-      description: Guests type these and see their WPM, but nothing is sent back or saved.
+      description: |
+        Guests type these and see their WPM, but nothing is sent back or saved.
+        Rate limited: 60 per minute per IP.
       parameters:
         - in: query
           name: count
@@ -306,6 +466,7 @@ paths:
                     items: { type: string }
                     example: [کتێب, هاوڕێ, باران, ڕۆژ, جوان]
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/NoWords' }
 
   /tests:
@@ -316,7 +477,9 @@ paths:
         The server stores the words, so the result can be checked on finish.
         The clock does not start here: the person can look at the words for up
         to 10 minutes. See `POST /tests/{id}/start`.
-        Rate limited: 60 per minute per user.
+        Rate limited: 20 per minute and 500 per day per user.
+
+        A test that is never started is deleted after an hour.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -414,7 +577,9 @@ paths:
         The browser's own WPM is ignored. The server rebuilds the typed text from
         `keystrokes`, compares it with the words it sent, and calculates WPM,
         raw WPM and accuracy. A suspicious test is saved as rejected and gets
-        `status: rejected` back; it never reaches the leaderboard. The server
+        `status: rejected` back; it never reaches the leaderboard. The
+        `reject_reason` sent back is one general sentence, the same for every
+        check; the exact reason is kept for admins. The server
         times the test from `POST /tests/{id}/start`, and the result may arrive
         from 2 seconds before the test length to 3 seconds after it.
 
@@ -434,7 +599,7 @@ paths:
         `is_personal_best` is the same as the first time, and `rank` is the
         current all-time rank.
 
-        Rate limited: 30 per minute per user.
+        Rate limited: 10 per minute per user.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -489,6 +654,8 @@ paths:
         Each person appears once, with their best WPM on that board. When two
         people have the same WPM, whoever reached it first ranks higher
         (`achieved_at`). Tying your own best does not change your `achieved_at`.
+
+        Rate limited: 60 per minute per IP.
       parameters:
         - in: query
           name: duration
@@ -515,6 +682,7 @@ paths:
                       - $ref: '#/components/schemas/LeaderboardEntry'
                       - type: 'null'
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /users/{username}:
     get:
@@ -540,13 +708,160 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+      description: 'Rate limited: 60 per minute per IP.'
+
+  /visits:
+    post:
+      tags: [Public]
+      summary: Count a visit
+      description: |
+        Send once per browser session when the site opens (keep a flag in
+        `sessionStorage`), with or without a token. No body. The server counts
+        unique visitors per day from the IP and browser, mixed with a secret
+        that changes daily, and never stores the IP itself.
+        Rate limited: 10 per minute per IP.
+      responses:
+        '204': { description: Counted }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /admin/stats:
+    get:
+      tags: [Admin]
+      summary: Site numbers for the admin page
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: days
+          description: How many days the `daily` list covers, ending today (Asia/Baghdad).
+          schema: { type: integer, minimum: 1, maximum: 365, default: 30 }
+      responses:
+        '200':
+          description: Stats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/AdminStats' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/AdminOnly' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /admin/users:
+    get:
+      tags: [Admin]
+      summary: All accounts, newest first
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: search
+          description: Part of a username, email or phone number.
+          schema: { type: string, maxLength: 255 }
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, maximum: 1000000, default: 1 }
+      responses:
+        '200':
+          description: One page of accounts (25 per page)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AdminUser' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/AdminOnly' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /admin/users/{id}:
+    delete:
+      tags: [Admin]
+      summary: Delete an account for good
+      description: |
+        Deletes the account, its tests, its codes, its picture and its tokens,
+        and takes it off every leaderboard. Live boards get a `LeaderboardUpdated`
+        message. An admin account (yours included) cannot be deleted: 422.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/AdminOnly' }
+        '404':
+          description: No such user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: The account is an admin
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/tests/suspicious:
+    get:
+      tags: [Admin]
+      summary: Results worth a second look, newest first
+      description: |
+        Completed tests from the last 30 days that are 150 WPM or faster, or
+        reached the all-time top 10 of their duration when they were finished.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, maximum: 1000000, default: 1 }
+      responses:
+        '200':
+          description: One page of results (25 per page)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AdminTest' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/AdminOnly' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /admin/tests/{id}:
+    delete:
+      tags: [Admin]
+      summary: Delete one result, for a cheated score
+      description: |
+        Deletes the test and rebuilds that duration's leaderboards, so the
+        person drops to their next best. Live boards get a `LeaderboardUpdated`
+        message.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, description: ULID }
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/AdminOnly' }
+        '404': { $ref: '#/components/responses/TestNotFound' }
 
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Laravel Sanctum personal access token from /auth/otp/verify.
+      description: |
+        Laravel Sanctum personal access token from /auth/verify, /auth/login or
+        /auth/password/reset. Tokens last 30 days.
 
   schemas:
     Phone:
@@ -554,19 +869,55 @@ components:
       description: |
         Iraqi mobile number, digits only, starting with 964 (no + and no leading 0).
         Any other number is refused with 422 before OTPIQ is called, so it costs nothing.
+        Send `email` or `phone`, never both.
       pattern: '^9647[0-9]{9}$'
       example: '9647501234567'
+
+    Email:
+      type: string
+      format: email
+      maxLength: 255
+      description: Compared without case. Send `email` or `phone`, never both.
+      example: alwand@example.com
+
+    Password:
+      type: string
+      minLength: 8
+      maxLength: 255
+      description: |
+        At least 8 characters, with at least one letter and one number. A
+        password found in a known data leak is refused (checked privately
+        against Have I Been Pwned). Must match `password_confirmation`.
+
+    Code:
+      type: string
+      pattern: '^[0-9]{6}$'
+      example: '482913'
+
+    Channel:
+      type: string
+      enum: [email, whatsapp]
+      description: Where the code was sent.
+
+    TurnstileToken:
+      type: string
+      maxLength: 2048
+      description: The token from the Cloudflare Turnstile widget on the form. Each token works once.
 
     Username:
       type: string
       description: |
-        3 to 20 characters. Arabic-script letters (which cover every Kurdish letter),
-        Latin letters, digits and underscore. Invisible characters, the kashida,
-        punctuation and combining marks are refused, so names can't look identical.
-        Unique, compared after normalising (e.g. ي → ی, ى → ی, ك → ک).
+        3 to 20 characters, all from one alphabet: either Sorani letters
+        (ئ ا ب پ ت ج چ ح خ د ر ڕ ز ژ س ش ع غ ف ڤ ق ک گ ل ڵ م ن و ۆ ە ه ی ێ), or
+        Latin letters. Digits (0-9, ٠-٩, ۰-۹) and underscore can go with either.
+        Invisible characters, the kashida, punctuation and marks are refused.
+        Unique, compared after normalising lookalikes (ي ى → ی, ك → ک, ھ → ه,
+        ٸ → ئ, Kurdish and Arabic digits → 0-9) and ignoring Latin case.
+        Some names are reserved (admin, kurdtype, support and similar).
+        Names chosen before 2.0.0 keep working even if they break these rules.
       minLength: 3
       maxLength: 20
-      pattern: '^[\u0620-\u063F\u0641-\u064A\u0660-\u0669\u0671-\u06D3\u06D5\u06F0-\u06F9A-Za-z0-9_]{3,20}$'
+      pattern: '^(?:[ئابپتجچحخدرڕزژسشعغفڤقکگلڵمنوۆەهیێيىكھٸ0-9٠-٩۰-۹_]{3,20}|[A-Za-z0-9٠-٩۰-۹_]{3,20})$'
       example: ئالوەند
 
     Duration:
@@ -597,14 +948,19 @@ components:
 
     User:
       type: object
-      required: [id, username, created_at, settings]
+      required: [id, username, email_masked, phone_masked, has_password, is_admin, avatar_url, created_at, settings]
       properties:
         id: { type: integer, example: 12 }
         username:
           type: [string, 'null']
-          description: Null until chosen after the first login.
+          description: Always set for accounts made since 2.0.0. An older account can still have none; ask for one with PATCH /me.
           example: ئالوەند
-        phone_masked: { type: string, example: '96475*****567' }
+        email_masked: { type: [string, 'null'], example: 'al****@example.com' }
+        phone_masked: { type: [string, 'null'], example: '96475*****567' }
+        has_password:
+          type: boolean
+          description: False for an account made before 2.0.0 that has not set a password yet. Suggest setting one with PUT /me/password.
+        is_admin: { type: boolean, description: Show the admin pages when true. }
         avatar_url: { $ref: '#/components/schemas/AvatarUrl' }
         created_at: { type: string, format: date-time }
         settings: { $ref: '#/components/schemas/Settings' }
@@ -670,7 +1026,7 @@ components:
           example: 4
         reject_reason:
           type: [string, 'null']
-          description: Why the test was rejected, as a sentence in the requested language. Null when completed.
+          description: One general sentence in the requested language, the same for every rejected test. Null when completed.
           example: null
         finished_at: { type: string, format: date-time }
 
@@ -724,6 +1080,65 @@ components:
           maxItems: 50
           items: { $ref: '#/components/schemas/LeaderboardEntry' }
 
+    AdminStats:
+      type: object
+      required: [totals, daily]
+      properties:
+        totals:
+          type: object
+          required: [users, verified_users, tests_completed, visitors_today, visitors_7_days, visitors_30_days, views_today]
+          properties:
+            users: { type: integer, description: Every account, confirmed or not., example: 812 }
+            verified_users: { type: integer, example: 790 }
+            tests_completed: { type: integer, example: 15230 }
+            visitors_today: { type: integer, description: Unique visitors since midnight (Asia/Baghdad)., example: 143 }
+            visitors_7_days: { type: integer, description: Unique visitors over the last 7 days, today included. A person who came on 3 days counts once., example: 690 }
+            visitors_30_days: { type: integer, example: 2410 }
+            views_today: { type: integer, description: Visits (browser sessions) since midnight., example: 201 }
+        daily:
+          type: array
+          description: One row per day, oldest first, ending today.
+          items:
+            type: object
+            required: [date, visitors, views, signups, tests_completed]
+            properties:
+              date: { type: string, format: date, example: '2026-11-19' }
+              visitors: { type: integer, example: 143 }
+              views: { type: integer, example: 201 }
+              signups: { type: integer, description: Accounts confirmed that day., example: 12 }
+              tests_completed: { type: integer, example: 530 }
+
+    AdminUser:
+      type: object
+      required: [id, username, email, phone, is_verified, is_admin, has_password, tests_completed, best_wpm, created_at]
+      properties:
+        id: { type: integer, example: 12 }
+        username: { type: [string, 'null'], example: ئالوەند }
+        email: { type: [string, 'null'], description: In full, for admins only. }
+        phone: { type: [string, 'null'], description: In full, for admins only. }
+        is_verified: { type: boolean }
+        is_admin: { type: boolean }
+        has_password: { type: boolean }
+        tests_completed: { type: integer, example: 214 }
+        best_wpm: { type: [number, 'null'], description: Best WPM over every duration., example: 112.6 }
+        created_at: { type: string, format: date-time }
+
+    AdminTest:
+      type: object
+      required: [id, user, duration, wpm, raw_wpm, accuracy, finished_at]
+      properties:
+        id: { type: string, example: 01JC8Q2W3E4R5T6Y7U8I9O0P1A }
+        user:
+          type: object
+          properties:
+            id: { type: integer, example: 12 }
+            username: { type: [string, 'null'], example: ئالوەند }
+        duration: { $ref: '#/components/schemas/Duration' }
+        wpm: { type: number, example: 187.2 }
+        raw_wpm: { type: number, example: 189.0 }
+        accuracy: { type: number, example: 100 }
+        finished_at: { type: string, format: date-time }
+
     PageMeta:
       type: object
       properties:
@@ -750,6 +1165,45 @@ components:
             phone: [The phone field is required.]
 
   responses:
+    CodeSent:
+      description: Code sent (or queued), or nothing sent where the description says so
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message, channel, expires_in, resend_after]
+            properties:
+              message: { type: string, example: We sent you a code. }
+              channel: { $ref: '#/components/schemas/Channel' }
+              expires_in: { type: integer, description: Seconds until the code expires, example: 600 }
+              resend_after: { type: integer, description: 'Seconds the site should wait before showing "Resend". This is guidance; the server only enforces its rate limits.', example: 60 }
+    LoggedIn:
+      description: Logged in
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token, user]
+            properties:
+              token:
+                type: string
+                description: 'Send as `Authorization: Bearer <token>` on every later request.'
+                example: 12|Xc9vKq3pLmN8rT2wZ5yB7dF1hJ4kS6uA0eG
+              user: { $ref: '#/components/schemas/User' }
+    WrongCode:
+      description: Wrong, expired or used code, or validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
+          example:
+            message: The code is wrong or expired.
+            errors:
+              code: [The code is wrong or expired.]
+    AdminOnly:
+      description: The account is not an admin
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Unauthenticated:
       description: Missing or invalid token
       content:
