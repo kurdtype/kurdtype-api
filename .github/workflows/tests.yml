@@ -82,5 +82,8 @@ jobs:
       - name: Install Composer packages
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      - name: Check for known security holes in the packages
+        run: composer audit --locked
+
       - name: Check the code style
         run: vendor/bin/pint --test

@@ -3,8 +3,9 @@
 namespace App\Enums;
 
 /**
- * Why the server refused a test. The value is stored on the test, and the
- * reader gets the sentence from lang/{locale}/tests.php in their language.
+ * Why the server refused a test. The value is stored on the test for admins.
+ * The person who typed it only gets one general sentence, the same for every
+ * reason, so a bot cannot learn which check caught it.
  */
 enum RejectReason: string
 {
@@ -17,7 +18,8 @@ enum RejectReason: string
     case Afk = 'afk';
 
     /**
-     * The explanation in the language of the current request.
+     * The exact explanation in the language of the current request. Never
+     * sent to the person who typed the test.
      */
     public function message(): string
     {

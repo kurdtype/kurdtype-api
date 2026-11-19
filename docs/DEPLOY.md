@@ -768,7 +768,7 @@ total 12
 -rw-r----- 1 kurdtype alwand 10608 Nov  7 17:38 kurdtype-2026-11-07-173808.sql.gz
 ```
 
-After that you see your two cron lines and the five scheduled commands: `cloudflare:check-ranges`, `sanctum:prune-expired`, `queue:prune-failed`, `model:prune` and `stats:snapshot`.
+After that you see your two cron lines and the six scheduled commands: `cloudflare:check-ranges`, `sanctum:prune-expired`, `queue:prune-failed`, `model:prune`, `tests:prune` and `stats:snapshot`. Every hour `tests:prune` deletes tests that were abandoned. It also empties the keystroke logs of rejected tests after 7 days and of completed tests after 90 days, but the scores stay.
 
 ---
 
@@ -949,6 +949,40 @@ An out-of-date list is safe, just less precise. Visitors coming through a new Cl
 
 ---
 
+## Lock the server behind Cloudflare
+
+Until this step, anyone who knows the server's own IP address can connect to it directly and skip Cloudflare's protection. That IP can be found in old DNS records. This step lets only Cloudflare reach ports 80 and 443. SSH stays open.
+
+Do it after the site works through Cloudflare (Part 6), because Let's Encrypt renewals then also arrive through Cloudflare.
+
+```bash
+sudo /var/www/kurdtype-api/deploy/firewall-cloudflare.sh
+```
+
+**Check it worked.**
+
+- `sudo ufw status | grep -c Cloudflare` prints a number above 20.
+- `curl -s -o /dev/null -w '%{http_code}\n' https://api.kurdtype.online/api/v1/ping` on your laptop prints `200`.
+- `curl -sk --max-time 5 https://SERVER_IP/ -o /dev/null -w '%{http_code}\n'` on your laptop, with the server's real IP, prints `000` (no answer).
+
+**To undo it,** run `sudo ufw allow 80/tcp && sudo ufw allow 443/tcp`.
+
+**When Cloudflare adds ranges,** `cloudflare:check-ranges` warns you. Update `config/trustedproxy.php`, deploy, and run the script again.
+
+**Consider a new server IP.** Old DNS records still show the current one. If the server ever gets attacked directly, moving to a new IP that has only ever been behind Cloudflare closes that gap.
+
+### Optional: keep PHP from changing the code
+
+Today the `kurdtype` user owns the code and also runs PHP. If someone ever found a way to run code through PHP, they could change the app's files for good. A separate owner closes that:
+
+1. Create a deploy user: `sudo adduser --disabled-password deployer`, and add it to the `kurdtype` group.
+2. Give it the code: `sudo chown -R deployer:kurdtype /var/www/kurdtype-api`, then give PHP back only what it writes: `sudo chown -R kurdtype:kurdtype /var/www/kurdtype-api/storage /var/www/kurdtype-api/bootstrap/cache`.
+3. Run `deploy.sh` as `deployer` from then on: `sudo -u deployer /var/www/kurdtype-api/deploy/deploy.sh`.
+
+This was not rehearsed, so check the site and a deploy straight after.
+
+---
+
 ## Backups
 
 ### Copy backups off the server
@@ -960,7 +994,22 @@ mkdir -p ~/kurdtype-backups
 rsync -av --exclude backup.log alwand@SERVER_IP:/var/backups/kurdtype/ ~/kurdtype-backups/
 ```
 
-**Backups contain every user's phone number**, so keep them private and do not put them anywhere public. Delete old copies from your laptop when you no longer need them.
+**Backups contain every user's email and phone number**, so keep them private and do not put them anywhere public. Delete old copies from your laptop when you no longer need them.
+
+**Encrypt the copies on your laptop.** If your laptop is lost or stolen, an encrypted backup is useless to whoever has it. Install [age](https://github.com/FiloSottile/age) (`brew install age` on a Mac) and make a key once. Keep `~/kurdtype-backup-key.txt` in your password manager too, because without it the backups cannot be opened:
+
+```bash
+age-keygen -o ~/kurdtype-backup-key.txt
+```
+
+Then, after each `rsync`, encrypt the new files and delete the plain ones:
+
+```bash
+RECIPIENT=$(grep -o 'age1[0-9a-z]*' ~/kurdtype-backup-key.txt)
+for f in ~/kurdtype-backups/*.sql.gz; do age -r "$RECIPIENT" -o "$f.age" "$f" && rm "$f"; done
+```
+
+Because `rsync` would download the plain files again, add `--ignore-existing` the next time, or keep the plain copies in a separate folder you empty after encrypting. To open one: `age -d -i ~/kurdtype-backup-key.txt FILE.sql.gz.age > FILE.sql.gz`.
 
 The database backup does not include these, so handle them separately:
 

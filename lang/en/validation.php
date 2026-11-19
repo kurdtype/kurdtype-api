@@ -203,7 +203,7 @@ return [
             'max' => 'The picture must not be larger than 2 MB.',
             'mimes' => 'The picture must be a JPG, PNG or WebP.',
             'corrupt' => 'This picture cannot be read. Please choose another one.',
-            'dimensions' => 'The picture is too large. It must not have more than 20 million pixels.',
+            'dimensions' => 'The picture is too large. It must not have more than 12 million pixels.',
         ],
     ],
 
