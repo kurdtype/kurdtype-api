@@ -86,11 +86,16 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('avatar-upload', fn (Request $request): Limit => Limit::perMinute(5)->by($request->user()->id));
 
-        RateLimiter::for('test-create', fn (Request $request): Limit => Limit::perMinute(60)->by($request->user()->id));
+        RateLimiter::for('test-create', fn (Request $request): array => [
+            Limit::perMinute(20)->by('test-create-minute:'.$request->user()->id),
+            Limit::perDay(500)->by('test-create-day:'.$request->user()->id),
+        ]);
 
         RateLimiter::for('test-start', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));
 
-        RateLimiter::for('test-finish', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));
+        RateLimiter::for('test-finish', fn (Request $request): Limit => Limit::perMinute(10)->by($request->user()->id));
+
+        RateLimiter::for('public', fn (Request $request): Limit => Limit::perMinute(60)->by('public:'.$request->ip()));
     }
 
     /**

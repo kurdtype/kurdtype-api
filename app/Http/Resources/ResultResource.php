@@ -29,7 +29,7 @@ class ResultResource extends JsonResource
             'incorrect_chars' => $this->incorrect_chars,
             'is_personal_best' => $this->isPersonalBest,
             'rank' => $this->leaderboardRank,
-            'reject_reason' => $this->reject_reason?->message(),
+            'reject_reason' => $this->reject_reason === null ? null : __('tests.rejected'),
             'finished_at' => $this->finished_at->toIso8601String(),
         ];
     }

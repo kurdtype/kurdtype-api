@@ -1,8 +1,10 @@
 <?php
 
 use App\Models\User;
+use App\Services\AvatarService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 
@@ -233,16 +235,16 @@ it('answers 422 and keeps the current picture when an upload is refused', functi
     'a cut-off PNG' => [fn () => UploadedFile::fake()->createWithContent('cut.png', substr(noisyPictureBytes('png'), 0, 20000)), 'en', 'This picture cannot be read. Please choose another one.'],
     'a cut-off WebP' => [fn () => UploadedFile::fake()->createWithContent('cut.webp', substr(noisyPictureBytes('webp'), 0, 20000)), 'en', 'This picture cannot be read. Please choose another one.'],
     'a corrupt picture, in Kurdish' => [fn () => UploadedFile::fake()->createWithContent('cut.png', substr(noisyPictureBytes('png'), 0, 20000)), '', 'ئەم وێنەیە ناخوێندرێتەوە. تکایە وێنەیەکی تر هەڵبژێرە.'],
-    'a tiny file claiming a huge picture' => [fn () => UploadedFile::fake()->createWithContent('bomb.png', pngClaiming(30000, 30000)), 'en', 'The picture is too large. It must not have more than 20 million pixels.'],
-    'a huge picture, in Kurdish' => [fn () => UploadedFile::fake()->createWithContent('bomb.png', pngClaiming(30000, 30000)), '', 'وێنەکە زۆر گەورەیە. نابێت لە 20 ملیۆن پیکسڵ زیاتر بێت.'],
-    'one pixel over the limit' => [fn () => UploadedFile::fake()->createWithContent('bomb.png', pngClaiming(5001, 4000)), 'en', 'The picture is too large. It must not have more than 20 million pixels.'],
+    'a tiny file claiming a huge picture' => [fn () => UploadedFile::fake()->createWithContent('bomb.png', pngClaiming(30000, 30000)), 'en', 'The picture is too large. It must not have more than 12 million pixels.'],
+    'a huge picture, in Kurdish' => [fn () => UploadedFile::fake()->createWithContent('bomb.png', pngClaiming(30000, 30000)), '', 'وێنەکە زۆر گەورەیە. نابێت لە 12 ملیۆن پیکسڵ زیاتر بێت.'],
+    'one pixel over the limit' => [fn () => UploadedFile::fake()->createWithContent('bomb.png', pngClaiming(4001, 3000)), 'en', 'The picture is too large. It must not have more than 12 million pixels.'],
 ]);
 
 it('tries to decode a picture of exactly the pixel limit', function () {
     Storage::fake('public');
     Sanctum::actingAs(User::factory()->create());
 
-    $response = $this->post('/api/v1/me/avatar', ['avatar' => UploadedFile::fake()->createWithContent('limit.png', pngClaiming(5000, 4000))], ['Accept' => 'application/json']);
+    $response = $this->post('/api/v1/me/avatar', ['avatar' => UploadedFile::fake()->createWithContent('limit.png', pngClaiming(4000, 3000))], ['Accept' => 'application/json']);
 
     $response->assertUnprocessable()->assertJsonPath('errors.avatar', ['This picture cannot be read. Please choose another one.']);
 });
@@ -309,4 +311,20 @@ it('allows 5 uploads a minute per user and answers 429 after that', function () 
     }
 
     $this->postJson('/api/v1/me/avatar')->assertTooManyRequests()->assertHeader('Retry-After');
+});
+
+it('asks the person to retry when two other pictures are being decoded', function () {
+    Storage::fake('public');
+    $user = User::factory()->create();
+    Sanctum::actingAs($user);
+    $avatars = app(AvatarService::class);
+    $avatars->decodeWaitSeconds = 0;
+    app()->instance(AvatarService::class, $avatars);
+    Redis::set('avatar-decodes1', 'busy');
+    Redis::set('avatar-decodes2', 'busy');
+
+    $response = $this->post('/api/v1/me/avatar', ['avatar' => UploadedFile::fake()->image('me.png', 300, 300)], ['Accept' => 'application/json']);
+
+    $response->assertTooManyRequests()->assertHeader('Retry-After', 5);
+    expect($user->refresh()->avatar_path)->toBeNull();
 });

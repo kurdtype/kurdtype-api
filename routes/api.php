@@ -27,9 +27,11 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
     Route::get('ping', PingController::class)->name('ping');
-    Route::get('words', WordController::class)->name('words.index');
-    Route::get('leaderboard', LeaderboardController::class)->name('leaderboard');
-    Route::get('users/{username}', UserProfileController::class)->name('users.show');
+    Route::middleware('throttle:public')->group(function (): void {
+        Route::get('words', WordController::class)->name('words.index');
+        Route::get('leaderboard', LeaderboardController::class)->name('leaderboard');
+        Route::get('users/{username}', UserProfileController::class)->name('users.show');
+    });
     Route::post('visits', VisitController::class)->middleware('throttle:visits')->name('visits.store');
 
     Route::post('auth/register', RegisterController::class)

@@ -2,6 +2,8 @@
 
 return [
 
+    'rejected' => 'This test was not accepted because it did not pass our checks, so it does not count.',
+
     'reject_reasons' => [
         'finished_too_late' => 'The result arrived too long after the test ended.',
         'finished_too_early' => 'The test was finished before its time was up.',

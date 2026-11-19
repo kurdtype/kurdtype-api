@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Models\User;
 use GdImage;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -28,9 +30,22 @@ class AvatarService
      * The most pixels an upload may have. A small file can claim a huge
      * picture, and decoding costs memory whatever the file size, so this is
      * checked from the header first. GD allocates outside PHP's memory limit,
-     * and a decode at this size can use about 200 MB, so uploads are throttled.
+     * and a decode at this size can use about 120 MB, so uploads are throttled
+     * and only a few decode at once.
      */
-    public const int MAX_PIXELS = 20_000_000;
+    public const int MAX_PIXELS = 12_000_000;
+
+    /**
+     * How many pictures the whole server decodes at once. Each decode can use
+     * about 120 MB outside PHP's memory limit, so many at once could run the
+     * server out of memory.
+     */
+    public const int MAX_DECODES_AT_ONCE = 2;
+
+    /**
+     * Seconds an upload waits for a free decode before it is told to retry.
+     */
+    public int $decodeWaitSeconds = 10;
 
     private const int WEBP_QUALITY = 82;
 
@@ -39,13 +54,26 @@ class AvatarService
     /**
      * Save a new picture for the user and delete the one it replaces.
      *
+     * Only a few pictures decode at once across the server. An upload that
+     * cannot get a turn in time is told to try again shortly.
+     *
      * @throws ValidationException
+     * @throws ThrottleRequestsException when the server is busy decoding other pictures
      */
     public function replace(User $user, UploadedFile $upload): void
     {
         $path = 'avatars/'.Str::random(40).'.webp';
 
-        if (! Storage::disk('public')->put($path, $this->render($upload->getRealPath()))) {
+        $webp = Redis::funnel('avatar-decodes')
+            ->limit(self::MAX_DECODES_AT_ONCE)
+            ->releaseAfter(60)
+            ->block($this->decodeWaitSeconds)
+            ->then(
+                fn (): string => $this->render($upload->getRealPath()),
+                fn () => throw new ThrottleRequestsException(headers: ['Retry-After' => 5]),
+            );
+
+        if (! Storage::disk('public')->put($path, $webp)) {
             throw new RuntimeException('The profile picture could not be saved.');
         }
 

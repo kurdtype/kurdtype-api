@@ -245,13 +245,29 @@ it('keeps answering a repeat start of an old test that did start in time', funct
     $response->assertOk()->assertJsonPath('data.started_at', '2026-11-05T12:09:00+00:00');
 });
 
-it('allows 60 new tests a minute per user and answers 429 after that', function () {
+it('allows 20 new tests a minute per user and answers 429 after that', function () {
     Carbon::setTestNow('2026-11-05 12:00:00');
     Word::factory()->create();
     Sanctum::actingAs(User::factory()->create());
 
-    foreach (range(1, 60) as $attempt) {
+    foreach (range(1, 20) as $attempt) {
         $this->postJson('/api/v1/tests', ['duration' => 15])->assertCreated();
+    }
+
+    $this->postJson('/api/v1/tests', ['duration' => 15])->assertTooManyRequests()->assertHeader('Retry-After');
+});
+
+it('allows 500 new tests a day per user', function () {
+    Carbon::setTestNow('2026-11-05 00:00:00');
+    Word::factory()->create();
+    Sanctum::actingAs(User::factory()->create());
+
+    foreach (range(1, 25) as $minute) {
+        foreach (range(1, 20) as $attempt) {
+            $this->postJson('/api/v1/tests', ['duration' => 15])->assertCreated();
+        }
+
+        Carbon::setTestNow(now()->addMinutes(1)->addSecond());
     }
 
     $this->postJson('/api/v1/tests', ['duration' => 15])->assertTooManyRequests()->assertHeader('Retry-After');
@@ -336,7 +352,7 @@ it('ignores any score the browser sends', function () {
     expect($test->refresh()->wpm)->toBe(10.4);
 });
 
-it('saves a rejected test and tells the user why', function (float $seconds, string $text, RejectReason $reason, string $message) {
+it('saves a rejected test with its exact reason and gives the user one general sentence', function (float $seconds, string $text, RejectReason $reason) {
     $user = User::factory()->create();
     $keystrokes = humanKeystrokes($text);
     $test = testFinishedAfter($seconds, ['words' => array_fill(0, 200, 'کتێب')], $user);
@@ -347,7 +363,7 @@ it('saves a rejected test and tells the user why', function (float $seconds, str
 
     $response->assertOk()
         ->assertJsonPath('data.status', 'rejected')
-        ->assertJsonPath('data.reject_reason', $message)
+        ->assertJsonPath('data.reject_reason', 'This test was not accepted because it did not pass our checks, so it does not count.')
         ->assertJsonPath('data.is_personal_best', false)
         ->assertJsonPath('data.rank', null);
     $test->refresh();
@@ -356,10 +372,10 @@ it('saves a rejected test and tells the user why', function (float $seconds, str
         ->and($test->keystrokes)->toBe($keystrokes)
         ->and($test->finished_at)->not->toBeNull();
 })->with([
-    'too fast' => [12.999, 'کتێب', RejectReason::FinishedTooEarly, 'The test was finished before its time was up.'],
-    'too late' => [18.001, 'کتێب', RejectReason::FinishedTooLate, 'The result arrived too long after the test ended.'],
-    '400 WPM' => [15, str_repeat('کتێب ', 100), RejectReason::WpmTooHigh, 'This speed is faster than a person can type.'],
-    'other words' => [15, 'جوان باران خۆر', RejectReason::WordsMismatch, 'The typed text does not match the words of the test.'],
+    'too fast' => [12.999, 'کتێب', RejectReason::FinishedTooEarly],
+    'too late' => [18.001, 'کتێب', RejectReason::FinishedTooLate],
+    '400 WPM' => [15, str_repeat('کتێب ', 100), RejectReason::WpmTooHigh],
+    'other words' => [15, 'جوان باران خۆر', RejectReason::WordsMismatch],
 ]);
 
 it('rejects robot keystrokes', function () {
@@ -372,11 +388,11 @@ it('rejects robot keystrokes', function () {
 
     $response->assertOk()
         ->assertJsonPath('data.status', 'rejected')
-        ->assertJsonPath('data.reject_reason', 'The keystrokes look automated.');
+        ->assertJsonPath('data.reject_reason', 'This test was not accepted because it did not pass our checks, so it does not count.');
     expect($test->refresh()->reject_reason)->toBe(RejectReason::RoboticTiming);
 });
 
-it('rejects a test that stopped before its last 5 seconds and explains why', function (string $language, string $message) {
+it('rejects a test that stopped before its last 5 seconds', function (string $language, string $message) {
     $user = User::factory()->create();
     $keystrokes = humanKeystrokes('کتێب ئاو جوان', 9);
     $test = testFinishedAfter(15, user: $user);
@@ -390,8 +406,8 @@ it('rejects a test that stopped before its last 5 seconds and explains why', fun
         ->assertJsonPath('data.reject_reason', $message);
     expect($test->refresh()->reject_reason)->toBe(RejectReason::Afk);
 })->with([
-    'English' => ['en', 'No key was pressed in the last seconds of the test.'],
-    'Kurdish by default' => ['', 'لە کۆتایی تاقیکردنەوەکەدا هیچ کلیلێکت لێ نەدا.'],
+    'English' => ['en', 'This test was not accepted because it did not pass our checks, so it does not count.'],
+    'Kurdish by default' => ['', 'ئەم تاقیکردنەوەیە وەرنەگیرا چونکە پشکنینەکانمانی تێنەپەڕاند، بۆیە ناژمێردرێت.'],
 ]);
 
 it('accepts a result at either edge of the time window', function (float $seconds) {
@@ -424,7 +440,7 @@ it('explains a rejected test in Kurdish by default', function () {
         ->postJson("/api/v1/tests/{$test->id}/finish", ['keystrokes' => humanKeystrokes('کتێب')]);
 
     $response->assertOk()
-        ->assertJsonPath('data.reject_reason', 'تاقیکردنەوەکە پێش تەواوبوونی کاتەکەی کۆتایی پێ هێنرا.');
+        ->assertJsonPath('data.reject_reason', 'ئەم تاقیکردنەوەیە وەرنەگیرا چونکە پشکنینەکانمانی تێنەپەڕاند، بۆیە ناژمێردرێت.');
 });
 
 it('finishes a test with Backspace past the last served word', function () {
@@ -531,7 +547,7 @@ it('keeps a personal best on a repeat finish after a better test', function () {
     $response->assertOk()->assertJsonPath('data.is_personal_best', true);
 });
 
-it('answers a repeat finish of a rejected test with its reason in Kurdish by default', function () {
+it('answers a repeat finish of a rejected test with the general sentence in Kurdish by default', function () {
     $test = Test::factory()->rejected()->create(['reject_reason' => RejectReason::Afk]);
     Sanctum::actingAs($test->user);
 
@@ -540,7 +556,7 @@ it('answers a repeat finish of a rejected test with its reason in Kurdish by def
 
     $response->assertOk()
         ->assertJsonPath('data.status', 'rejected')
-        ->assertJsonPath('data.reject_reason', 'لە کۆتایی تاقیکردنەوەکەدا هیچ کلیلێکت لێ نەدا.')
+        ->assertJsonPath('data.reject_reason', 'ئەم تاقیکردنەوەیە وەرنەگیرا چونکە پشکنینەکانمانی تێنەپەڕاند، بۆیە ناژمێردرێت.')
         ->assertJsonPath('data.is_personal_best', false)
         ->assertJsonPath('data.rank', null);
     expect($test->refresh()->status)->toBe(TestStatus::Rejected);
@@ -619,13 +635,13 @@ it('explains a bad keystroke log in Kurdish by default', function () {
         ->assertJsonPath('errors', ['keystrokes.0.t' => ['خانەی کاتی کلیل نابێت لە 0 کەمتر بێت.']]);
 });
 
-it('allows 30 finishes a minute per user and answers 429 after that', function () {
+it('allows 10 finishes a minute per user and answers 429 after that', function () {
     Carbon::setTestNow('2026-11-05 12:00:00');
     $user = User::factory()->create();
     $url = '/api/v1/tests/01JC8Q2W3E4R5T6Y7V8J9K0M1A/finish';
     Sanctum::actingAs($user);
 
-    foreach (range(1, 30) as $attempt) {
+    foreach (range(1, 10) as $attempt) {
         $this->postJson($url, ['keystrokes' => []])->assertNotFound();
     }
 
