@@ -191,6 +191,7 @@ it('refuses a badly formed sign-up', function (array $overrides, string $field) 
     'short username' => [['username' => 'ab'], 'username'],
     'mixed alphabets' => [['username' => 'alwandئالوەند'], 'username'],
     'reserved username' => [['username' => 'Admin'], 'username'],
+    'digits-only username' => [['username' => '07501234567'], 'username'],
     'username containing the site name' => [['username' => 'kurdtype_team'], 'username'],
     'missing password' => [['password' => null], 'password'],
     'short password' => [['password' => 'abc12', 'password_confirmation' => 'abc12'], 'password'],

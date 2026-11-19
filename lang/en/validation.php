@@ -185,7 +185,7 @@ return [
             'regex' => 'The code must be 6 digits.',
         ],
         'username' => [
-            'regex' => 'The username must be 3 to 20 characters, either Kurdish letters or Latin letters (not both), with digits and _ allowed.',
+            'regex' => 'The username must be 3 to 20 characters, either Kurdish letters or Latin letters (not both), with digits and _ allowed and at least one letter.',
             'reserved' => 'This username is reserved. Please choose another one.',
             'cooldown' => 'You can change your username once every 30 days.',
         ],

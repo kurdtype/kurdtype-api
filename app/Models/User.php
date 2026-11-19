@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\HasApiTokens;
@@ -39,7 +40,7 @@ class User extends Authenticatable
      * @var array<string, mixed>
      */
     protected $attributes = [
-        'settings' => '{"language":"ckb","duration":30,"theme":"dark","font_size":28,"sound":false,"caret":"line"}',
+        'settings' => '{"language":"ckb","duration":30,"theme":"dark","font_size":28,"sound":true,"caret":"line"}',
         'is_admin' => false,
     ];
 
@@ -141,6 +142,16 @@ class User extends Authenticatable
         return $this->username === null
             || $this->username_changed_at === null
             || $this->username_changed_at->lte(now()->subDays(self::USERNAME_CHANGE_DAYS));
+    }
+
+    /**
+     * When the username can next change, or null when it can change now.
+     */
+    public function usernameChangeAvailableAt(): ?Carbon
+    {
+        return $this->canChangeUsername()
+            ? null
+            : $this->username_changed_at->copy()->addDays(self::USERNAME_CHANGE_DAYS);
     }
 
     /**

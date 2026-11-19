@@ -47,6 +47,14 @@ it('logs in with a username in another letter case', function () {
         ->assertJsonPath('user.id', $user->id);
 });
 
+it('logs in an old all-digit username that looks like a phone number', function () {
+    $user = User::factory()->create(['username' => '9647501234567', 'phone' => '9647700000000']);
+
+    $this->postJson('/api/v1/auth/login', login('9647501234567'))
+        ->assertOk()
+        ->assertJsonPath('user.id', $user->id);
+});
+
 it('gives the same answer for a wrong password and an unknown login', function (Closure $setUp, string $login, string $password) {
     $setUp();
 
@@ -72,6 +80,8 @@ it('sends a new code instead of logging in an unconfirmed account', function () 
         'message' => 'Your account is not confirmed yet. We sent you a new code.',
         'needs_verification' => true,
         'channel' => 'email',
+        'expires_in' => 600,
+        'resend_after' => 60,
         'email' => 'alwand@example.com',
         'phone' => null,
     ]);

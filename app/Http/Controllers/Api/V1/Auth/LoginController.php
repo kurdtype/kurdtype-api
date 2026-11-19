@@ -51,6 +51,8 @@ class LoginController extends Controller
                 'message' => __('auth.needs_verification'),
                 'needs_verification' => true,
                 'channel' => $user->codeChannel()->value,
+                'expires_in' => VerificationCode::TTL_SECONDS,
+                'resend_after' => VerificationCode::RESEND_AFTER_SECONDS,
                 'email' => $user->email,
                 'phone' => $user->phone,
             ], 403);
@@ -61,6 +63,10 @@ class LoginController extends Controller
 
     /**
      * Find the account a login names: an email, a phone or a username.
+     *
+     * New usernames need a letter, but a name from before that rule can be
+     * all digits, so a phone-shaped login with no phone account is tried as a
+     * username too.
      */
     private function findUser(string $login): ?User
     {
@@ -69,7 +75,8 @@ class LoginController extends Controller
         }
 
         if (preg_match(VerificationCode::PHONE_PATTERN, $login) === 1) {
-            return User::findByAddress($login, CodeChannel::Whatsapp);
+            return User::findByAddress($login, CodeChannel::Whatsapp)
+                ?? User::query()->where('username', $login)->first();
         }
 
         return User::query()->where('username', User::normalizeUsername($login))->first();

@@ -25,6 +25,7 @@ class UserResource extends JsonResource
             'phone_masked' => $this->phone === null ? null : substr($this->phone, 0, 5).'*****'.substr($this->phone, -3),
             'has_password' => $this->hasPassword(),
             'is_admin' => $this->is_admin,
+            'username_change_available_at' => $this->usernameChangeAvailableAt()?->toIso8601String(),
             'avatar_url' => $this->avatarUrl(),
             'created_at' => $this->created_at->toIso8601String(),
             'settings' => $this->settings,

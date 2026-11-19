@@ -94,8 +94,8 @@ it('explains a bad username in the requested language', function (string $langua
 
     $response->assertUnprocessable()->assertJsonPath('errors.username', [$expectedMessage]);
 })->with([
-    'Kurdish' => ['ckb', 'ناوی بەکارهێنەر دەبێت 3 تا 20 نووسە بێت، یان پیتی کوردی یان پیتی لاتینی (نەک هەردووکیان)، لەگەڵ ژمارە و _.'],
-    'English' => ['en', 'The username must be 3 to 20 characters, either Kurdish letters or Latin letters (not both), with digits and _ allowed.'],
+    'Kurdish' => ['ckb', 'ناوی بەکارهێنەر دەبێت 3 تا 20 نووسە بێت، یان پیتی کوردی یان پیتی لاتینی (نەک هەردووکیان)، لەگەڵ ژمارە و _، و لانیکەم یەک پیتی تێدا بێت.'],
+    'English' => ['en', 'The username must be 3 to 20 characters, either Kurdish letters or Latin letters (not both), with digits and _ allowed and at least one letter.'],
 ]);
 
 it('answers 404 and 405 in the requested language', function (string $language, string $notFound, string $notAllowed) {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: KurdType API
-  version: 2.0.0
+  version: 2.1.0
   description: |
     The contract between the KurdType backend (Laravel, Alwand) and the
     frontend (React, Mohammed). If something here changes, both sides must
@@ -182,11 +182,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [message, needs_verification, channel]
+                required: [message, needs_verification, channel, expires_in, resend_after]
                 properties:
                   message: { type: string }
                   needs_verification: { type: boolean, const: true }
                   channel: { $ref: '#/components/schemas/Channel' }
+                  expires_in: { type: integer, description: Seconds until the new code expires, example: 600 }
+                  resend_after: { type: integer, description: 'Seconds to wait before showing "Resend", as in `CodeSent`.', example: 60 }
                   email: { type: [string, 'null'], description: The account's email, to send back to /auth/verify. }
                   phone: { type: [string, 'null'], description: The account's number, to send back to /auth/verify. }
         '422':
@@ -208,6 +210,9 @@ paths:
         Always answers 202, whether or not the address has an account. A code
         is sent only when it does. Accounts made before 2.0.0 have no password
         and use this to set one. Same limits as `POST /auth/register`.
+
+        To resend a reset code, call this again with a new Turnstile token.
+        The new code replaces the old one.
       requestBody:
         required: true
         content:
@@ -909,7 +914,9 @@ components:
       description: |
         3 to 20 characters, all from one alphabet: either Sorani letters
         (ئ ا ب پ ت ج چ ح خ د ر ڕ ز ژ س ش ع غ ف ڤ ق ک گ ل ڵ م ن و ۆ ە ه ی ێ), or
-        Latin letters. Digits (0-9, ٠-٩, ۰-۹) and underscore can go with either.
+        Latin letters. Digits (0-9, ٠-٩, ۰-۹) and underscore can go with either,
+        but a name needs at least one letter, so it can never look like a phone
+        number at login.
         Invisible characters, the kashida, punctuation and marks are refused.
         Unique, compared after normalising lookalikes (ي ى → ی, ك → ک, ھ → ه,
         ٸ → ئ, Kurdish and Arabic digits → 0-9) and ignoring Latin case.
@@ -943,12 +950,12 @@ components:
         duration: { $ref: '#/components/schemas/Duration' }
         theme: { type: string, enum: [dark, light, sunset, mountain], default: dark }
         font_size: { type: integer, minimum: 16, maximum: 48, default: 28 }
-        sound: { type: boolean, default: false }
+        sound: { type: boolean, default: true }
         caret: { type: string, enum: [line, block, underline], default: line }
 
     User:
       type: object
-      required: [id, username, email_masked, phone_masked, has_password, is_admin, avatar_url, created_at, settings]
+      required: [id, username, email_masked, phone_masked, has_password, is_admin, username_change_available_at, avatar_url, created_at, settings]
       properties:
         id: { type: integer, example: 12 }
         username:
@@ -961,6 +968,10 @@ components:
           type: boolean
           description: False for an account made before 2.0.0 that has not set a password yet. Suggest setting one with PUT /me/password.
         is_admin: { type: boolean, description: Show the admin pages when true. }
+        username_change_available_at:
+          type: [string, 'null']
+          format: date-time
+          description: When the username can next be changed. Null when it can change now.
         avatar_url: { $ref: '#/components/schemas/AvatarUrl' }
         created_at: { type: string, format: date-time }
         settings: { $ref: '#/components/schemas/Settings' }
