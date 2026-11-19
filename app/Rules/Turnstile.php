@@ -11,6 +11,10 @@ use Illuminate\Translation\PotentiallyTranslatedString;
 /**
  * A Cloudflare Turnstile token that Cloudflare confirms is real and unused.
  *
+ * The connect timeout is generous and a failed connection is tried once more,
+ * because a DNS lookup on the server can take 5 seconds when the name is not
+ * cached, and that must not cost someone their sign-up.
+ *
  * If Cloudflare cannot be reached the check fails, so a form protected by it
  * cannot be flooded while Cloudflare is down. The site sits behind Cloudflare,
  * so it would be down then too.
@@ -37,8 +41,9 @@ class Turnstile implements ValidationRule
 
         try {
             $response = Http::asForm()
-                ->connectTimeout(3)
-                ->timeout(5)
+                ->connectTimeout(8)
+                ->timeout(12)
+                ->retry(2, 200, fn (\Throwable $exception): bool => $exception instanceof ConnectionException, throw: false)
                 ->post(config('services.turnstile.url'), array_filter([
                     'secret' => config('services.turnstile.secret'),
                     'response' => $value,

@@ -27,7 +27,7 @@ class OtpiqOtpSender implements OtpSender
         $response = Http::baseUrl(config('services.otpiq.url'))
             ->withToken(config('services.otpiq.key'))
             ->acceptJson()
-            ->connectTimeout(3)
+            ->connectTimeout(8)
             ->timeout(10)
             ->post('sms', [
                 'phoneNumber' => $phone,
