@@ -10,7 +10,9 @@ Laravel JSON API for KurdType, a Sorani Kurdish typing test. Alwand builds this 
 - **Sanctum tokens.** Authenticate with Laravel Sanctum personal access tokens sent as `Authorization: Bearer <token>`. Do not use cookies or sessions for authentication.
 - **Kurdish by default, English on request.** Sorani Kurdish (`ckb`) is the default language and `Accept-Language: en` switches to English. Validation and error messages exist in both languages and come back in the requested one.
 - **API shape.** All routes live in `routes/api.php` under `/api/v1`, and responses use API Resources.
-- **WhatsApp login only.** Login is a one-time code sent through OTPIQ. There are no passwords.
+- **Password accounts.** An account has a username, a hashed password, and an email or an Iraqi phone number. A 6-digit code confirms the email or phone once, and resets a forgotten password. Codes go by email through Resend, or on WhatsApp through OTPIQ. Never reveal whether an email, phone or username has an account, except where the contract says so.
+- **Admins.** `users.is_admin` is set only by `php artisan admin:grant` on the server, never through the API. The `/admin` routes are behind the `admin` gate.
+- **Bot checks.** Register, resend, login and forgot password check a Cloudflare Turnstile token on the server.
 - **Never trust the browser's WPM.** The server recalculates WPM, raw WPM and accuracy on finish.
 - **Leaderboard keys.** The leaderboard uses the Redis sorted sets `lb:{duration}:all` and `lb:{duration}:day:{date}`.
 - **Kurdish text.** Typing words are always Sorani Kurdish, whatever the interface language. They use Arabic script, run right to left, and are stored as `utf8mb4`.
