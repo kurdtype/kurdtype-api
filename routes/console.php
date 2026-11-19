@@ -14,3 +14,4 @@ Schedule::command('cloudflare:check-ranges')->daily();
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
 Schedule::command('queue:prune-failed --hours=168')->daily();
 Schedule::command('model:prune', ['--model' => [User::class, VerificationCode::class]])->hourly();
+Schedule::command('stats:snapshot')->dailyAt('00:10')->timezone('Asia/Baghdad');

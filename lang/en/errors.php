@@ -12,6 +12,7 @@ return [
     'test_already_finished' => 'This test is already finished.',
     'test_not_started' => 'This test has not started yet.',
     'test_expired' => 'This test has expired. Please get new words.',
+    'cannot_delete_admin' => 'An admin account cannot be deleted.',
     'no_words' => 'No words are available right now. Please try again later.',
 
 ];

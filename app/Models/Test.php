@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable([
     'duration_s', 'words', 'status', 'started_at', 'finished_at', 'wpm', 'raw_wpm', 'accuracy',
     'correct_chars', 'incorrect_chars', 'extra_chars', 'missed_chars', 'keystrokes', 'reject_reason',
+    'rank_at_finish',
 ])]
 #[Hidden(['keystrokes'])]
 class Test extends Model
@@ -89,6 +90,7 @@ class Test extends Model
             'missed_chars' => 'integer',
             'keystrokes' => 'array',
             'reject_reason' => RejectReason::class,
+            'rank_at_finish' => 'integer',
         ];
     }
 

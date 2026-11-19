@@ -85,6 +85,47 @@ class LeaderboardService
     }
 
     /**
+     * Take someone off every board, for example when an admin deletes them.
+     * Boards they were showing on are broadcast again without them.
+     */
+    public function forget(int $userId): void
+    {
+        foreach (Test::DURATIONS as $duration) {
+            $this->removeFromBoards($userId, $duration);
+        }
+    }
+
+    /**
+     * Put someone's boards for one test length back in line with their
+     * remaining tests, after one of their results was deleted. They drop to
+     * their next best, or off the board if nothing is left.
+     */
+    public function refresh(User $user, int $duration): void
+    {
+        $this->removeFromBoards($user->id, $duration);
+
+        if ($user->username === null) {
+            return;
+        }
+
+        foreach ($this->bestTestsPerBoard(userId: $user->id) as $best) {
+            if ((int) $best->duration_s === $duration) {
+                $this->store($duration, LeaderboardPeriod::All, null, $user->id, $this->scoreFor($best->wpm, $best->finished_at));
+            }
+        }
+
+        foreach ($this->recentDates() as $date) {
+            [$startOfDay, $startOfNextDay] = $this->dayBounds($date);
+
+            foreach ($this->bestTestsPerBoard($startOfDay, $startOfNextDay, $user->id) as $best) {
+                if ((int) $best->duration_s === $duration) {
+                    $this->store($duration, LeaderboardPeriod::Daily, $date, $user->id, $this->scoreFor($best->wpm, $best->finished_at));
+                }
+            }
+        }
+    }
+
+    /**
      * The top of a board, best first.
      *
      * @return list<LeaderboardEntry>
@@ -142,8 +183,7 @@ class LeaderboardService
             $boards[$this->key($best->duration_s, null)][$best->user_id] = $this->scoreFor($best->wpm, $best->finished_at);
         }
 
-        foreach (range(0, self::REBUILT_PAST_DAYS) as $daysAgo) {
-            $date = now(self::DAY_TIMEZONE)->subDays($daysAgo)->format('Y-m-d');
+        foreach ($this->recentDates() as $date) {
             [$startOfDay, $startOfNextDay] = $this->dayBounds($date);
 
             foreach (Test::DURATIONS as $duration) {
@@ -190,6 +230,44 @@ class LeaderboardService
     public function wpmFromScore(float $score): float
     {
         return intdiv((int) $score, self::TIME_SLOTS) / 100;
+    }
+
+    /**
+     * The dates whose daily boards can still be in Redis, today first.
+     *
+     * @return list<string>
+     */
+    private function recentDates(): array
+    {
+        return array_map(
+            fn (int $daysAgo): string => now(self::DAY_TIMEZONE)->subDays($daysAgo)->format('Y-m-d'),
+            range(0, self::REBUILT_PAST_DAYS),
+        );
+    }
+
+    /**
+     * Remove someone from the all-time and recent daily boards of one test
+     * length. A board where they were in the top is broadcast again, so open
+     * pages stop showing them.
+     */
+    private function removeFromBoards(int $userId, int $duration): void
+    {
+        $boards = [[LeaderboardPeriod::All, null], ...array_map(fn (string $date): array => [LeaderboardPeriod::Daily, $date], $this->recentDates())];
+
+        foreach ($boards as [$period, $date]) {
+            $key = $this->key($duration, $date);
+            $position = Redis::zrevrank($key, (string) $userId);
+
+            if (! is_int($position)) {
+                continue;
+            }
+
+            Redis::zrem($key, (string) $userId);
+
+            if ($position < self::TOP_SIZE && ($period === LeaderboardPeriod::All || $date === $this->today())) {
+                rescue(fn () => LeaderboardUpdated::dispatch($duration, $period));
+            }
+        }
     }
 
     /**
