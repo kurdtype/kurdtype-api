@@ -9,6 +9,7 @@ use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Resources\LoggedInResource;
 use App\Models\User;
 use App\Models\VerificationCode;
+use App\Services\DummyHash;
 use App\Services\VerificationCodeService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Hash;
@@ -16,12 +17,6 @@ use Illuminate\Validation\ValidationException;
 
 class LoginController extends Controller
 {
-    /**
-     * A hash checked when there is no account or no password, so a missing
-     * account takes as long to refuse as a wrong password.
-     */
-    private const string DUMMY_HASH = '$2y$12$DM1SBxJDTH/Hy9EFPQSsR.e7zl50RDZY/79wjyWf/r060fVTvqKd2';
-
     /**
      * Log in with an email, phone or username and the password.
      *
@@ -35,7 +30,7 @@ class LoginController extends Controller
         $user = $this->findUser(trim($request->validated('login')));
 
         if ($user === null || ! $user->hasPassword()) {
-            Hash::check($password, self::DUMMY_HASH);
+            DummyHash::check($password);
 
             throw ValidationException::withMessages(['login' => __('auth.failed')]);
         }

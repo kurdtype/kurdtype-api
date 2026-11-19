@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: KurdType API
-  version: 2.1.1
+  version: 2.1.2
   description: |
     The contract between the KurdType backend (Laravel, Alwand) and the
     frontend (React, Mohammed). If something here changes, both sides must
@@ -22,6 +22,9 @@ info:
       the server with `php artisan admin:grant`; no request can make one.
     - Guests can type (GET /words) but nothing about them is saved.
     - The site sends `POST /visits` once per browser session, for the visitor count.
+    - Limits per IP are generous on purpose: Iraqi mobile networks and school
+      labs put many people behind one shared IP. The tight limits are per
+      account, per email or phone, and per login.
     - The interface is Kurdish by default with an English switch. Send
       `Accept-Language: ckb` (default) or `en` on every request; validation
       and error messages come back in that language.
@@ -158,7 +161,7 @@ paths:
         `needs_verification: true`, and a new code is sent. Show the code
         screen and finish with `POST /auth/verify`.
 
-        Rate limited: 5 per minute per login and IP, and 20 per minute per IP.
+        Rate limited: 5 per minute per login and IP, and 100 per minute per IP.
       requestBody:
         required: true
         content:
@@ -453,7 +456,7 @@ paths:
       summary: Random Kurdish words (used by guests)
       description: |
         Guests type these and see their WPM, but nothing is sent back or saved.
-        Rate limited: 60 per minute per IP.
+        Rate limited: 600 per minute per IP.
       parameters:
         - in: query
           name: count
@@ -660,7 +663,7 @@ paths:
         people have the same WPM, whoever reached it first ranks higher
         (`achieved_at`). Tying your own best does not change your `achieved_at`.
 
-        Rate limited: 60 per minute per IP.
+        Rate limited: 600 per minute per IP.
       parameters:
         - in: query
           name: duration
@@ -714,7 +717,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
-      description: 'Rate limited: 60 per minute per IP.'
+      description: 'Rate limited: 600 per minute per IP.'
 
   /visits:
     post:
@@ -726,7 +729,7 @@ paths:
         unique visitors from the IP and browser, mixed with a secret key. It
         keeps only a count that cannot be turned back into visitors (a Redis
         HyperLogLog), so no IP or visitor id is stored.
-        Rate limited: 10 per minute per IP.
+        Rate limited: 60 per minute per IP.
       responses:
         '204': { description: Counted }
         '429': { $ref: '#/components/responses/TooManyRequests' }

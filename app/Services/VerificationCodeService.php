@@ -24,12 +24,6 @@ use SensitiveParameter;
 class VerificationCodeService
 {
     /**
-     * A hash checked when there is no code, so a missing code takes as long
-     * to refuse as a wrong one and the timing gives nothing away.
-     */
-    private const string DUMMY_HASH = '$2y$12$DM1SBxJDTH/Hy9EFPQSsR.e7zl50RDZY/79wjyWf/r060fVTvqKd2';
-
-    /**
      * Create a code, store its hash and queue it for delivery.
      *
      * Three limits apply here rather than on the route, because they count
@@ -101,7 +95,7 @@ class VerificationCodeService
             if ($verificationCode === null
                 || $verificationCode->expires_at->isPast()
                 || $verificationCode->attempts >= VerificationCode::MAX_ATTEMPTS) {
-                Hash::check($code, self::DUMMY_HASH);
+                DummyHash::check($code);
 
                 return false;
             }
