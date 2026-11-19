@@ -108,6 +108,17 @@ it('refuses the sign-up when Cloudflare cannot be reached', function () {
     expect(User::query()->count())->toBe(0);
 });
 
+it('tries Cloudflare once more when the first connection fails', function () {
+    Http::fake(['https://challenges.cloudflare.com/*' => Http::sequence()
+        ->pushFailedConnection()
+        ->push(['success' => true])]);
+
+    $this->postJson('/api/v1/auth/register', registration())->assertAccepted();
+
+    Http::assertSentCount(2);
+    expect(User::query()->count())->toBe(1);
+});
+
 it('does not ask Cloudflare when another field is already wrong', function () {
     $this->postJson('/api/v1/auth/register', registration(['password_confirmation' => 'different1']))
         ->assertUnprocessable()
