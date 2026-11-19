@@ -26,15 +26,23 @@ class MeController extends Controller
      * Two people can pass the unique rule at the same moment, so the database
      * index has the last word and losing that race is a normal 422.
      *
-     * A first username puts the scores earned so far on the leaderboard.
+     * A first username puts the scores earned so far on the leaderboard. It
+     * does not start the wait before the next change; a later change does.
      */
     public function update(UpdateMeRequest $request, LeaderboardService $leaderboard): UserResource
     {
         $user = $request->user();
         $hadNoUsername = $user->username === null;
 
+        if ($request->isUnchanged()) {
+            return UserResource::make($user);
+        }
+
         try {
-            $user->update($request->validated());
+            $user->update([
+                'username' => $request->validated('username'),
+                'username_changed_at' => $hadNoUsername ? null : now(),
+            ]);
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages([
                 'username' => __('validation.unique', ['attribute' => __('validation.attributes.username')]),

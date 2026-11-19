@@ -2,7 +2,7 @@
 
 The backend for [KurdType](https://kurdtype.online), a typing test for Sorani Kurdish.
 
-This is a Laravel app that answers in JSON only. It logs people in with a one-time code on WhatsApp, gives out typing tests, recalculates every score on the server, and keeps a live leaderboard. The React website is a separate project.
+This is a Laravel app that answers in JSON only. People sign up with an email or an Iraqi WhatsApp number, a username and a password, and confirm the address once with a 6-digit code. It gives out typing tests, recalculates every score on the server, and keeps a live leaderboard. The React website is a separate project.
 
 `docs/openapi.yaml` is the contract between this API and the website. Agree a change first, then update that file, then change the code.
 
@@ -12,7 +12,9 @@ This is a Laravel app that answers in JSON only. It logs people in with a one-ti
 | MySQL | Users, tests and words |
 | Redis | The leaderboard, the queue and the cache |
 | Laravel Reverb | Pushes leaderboard changes to open browsers over WebSockets |
-| OTPIQ | Sends login codes on WhatsApp |
+| OTPIQ | Sends codes on WhatsApp |
+| Resend | Sends codes by email |
+| Cloudflare Turnstile | Checks for bots on sign-up and login |
 
 ## Run it locally
 
@@ -57,7 +59,7 @@ You need Docker. Everything runs inside containers through [Sail](https://larave
 
     You should see `{"status":"ok"}`.
 
-Locally, login codes are not sent to WhatsApp. They are written to `storage/logs/laravel.log`, so you can log in without an OTPIQ account.
+Locally, codes are not sent to WhatsApp or by email. They are written to `storage/logs/laravel.log`, so you can sign up without an OTPIQ or Resend account. `.env.example` has Cloudflare's test Turnstile secret, which accepts any token.
 
 Reverb runs in its own container, so step 3 already started it. To see updates arrive, open `dev-tools/leaderboard-live.html` in a browser. `dev-tools/` is for local use only, and it is never served on the live site.
 

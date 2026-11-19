@@ -15,7 +15,10 @@ it('returns the logged-in user in the contract shape with default settings', fun
     $response->assertOk()->assertExactJson(['data' => [
         'id' => $user->id,
         'username' => 'alwand',
+        'email_masked' => null,
         'phone_masked' => '96475*****567',
+        'has_password' => true,
+        'is_admin' => false,
         'avatar_url' => null,
         'created_at' => now()->toIso8601String(),
         'settings' => [
@@ -87,8 +90,8 @@ it('sets a username for a new user', function (string $username) {
 })->with([
     'Kurdish letters' => ['ئالوەند'],
     'first half of the Sorani alphabet' => ['ئابپتجچحخدرڕزژسشعغفڤ'],
-    'second half of the Sorani alphabet' => ['قکگلڵمنهھەوۆیێ'],
-    'Kurdish digits' => ['ئالوەند٩٩'],
+    'second half of the Sorani alphabet' => ['قکگلڵمنهەوۆیێ'],
+    'Kurdish letters with digits' => ['ئالوەند99'],
     'Latin letters, digits and underscore' => ['alwand_99'],
     'shortest allowed' => ['abc'],
     'longest allowed' => ['abcdefghijklmnopqrst'],
@@ -106,6 +109,56 @@ it('stores Arabic letters in their Kurdish form', function (string $username) {
     'yeh and kaf' => ['كاكي'],
     'alef maksura' => ['كاكى'],
 ]);
+
+it('stores lookalike letters and Kurdish digits in their plain form', function (string $username, string $stored) {
+    $user = User::factory()->withoutUsername()->create();
+    Sanctum::actingAs($user);
+
+    $this->patchJson('/api/v1/me', ['username' => $username])->assertOk();
+
+    expect($user->refresh()->username)->toBe($stored);
+})->with([
+    'heh doachashmee' => ['ھەڵۆ', 'هەڵۆ'],
+    'high hamza' => ['ٸاسۆ', 'ئاسۆ'],
+    'Kurdish digits' => ['ئالوەند٩٩', 'ئالوەند99'],
+    'Persian digits' => ['ئالوەند۹۹', 'ئالوەند99'],
+]);
+
+it('lets a username change once every 30 days', function () {
+    $this->freezeSecond();
+    $user = User::factory()->create(['username' => 'alwand']);
+    Sanctum::actingAs($user);
+
+    $this->patchJson('/api/v1/me', ['username' => 'first_change'])->assertOk();
+    expect($user->refresh()->username_changed_at->equalTo(now()))->toBeTrue();
+
+    $this->travel(29)->days();
+    $this->withHeader('Accept-Language', 'en')->patchJson('/api/v1/me', ['username' => 'second_change'])
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.username', ['You can change your username once every 30 days.']);
+
+    $this->travel(1)->days();
+    $this->patchJson('/api/v1/me', ['username' => 'second_change'])->assertOk();
+});
+
+it('does not start the wait when a first username is chosen', function () {
+    $user = User::factory()->withoutUsername()->create();
+    Sanctum::actingAs($user);
+
+    $this->patchJson('/api/v1/me', ['username' => 'first'])->assertOk();
+    $this->patchJson('/api/v1/me', ['username' => 'second'])->assertOk();
+
+    expect($user->refresh()->username)->toBe('second');
+});
+
+it('accepts an old username that breaks the new rules when it is sent unchanged', function () {
+    $user = User::factory()->create(['username' => 'alwandئالوەند', 'username_changed_at' => now()]);
+    Sanctum::actingAs($user);
+
+    $this->patchJson('/api/v1/me', ['username' => 'alwandئالوەند'])
+        ->assertOk()
+        ->assertJsonPath('data.username', 'alwandئالوەند');
+});
 
 it('changes only the username', function () {
     $user = User::factory()->create(['phone' => '9647501234567']);
@@ -184,6 +237,11 @@ it('refuses a username that breaks the rules', function (mixed $username) {
     'Arabic number sign' => ["ئالوەند\u{0600}"],
     'combining mark' => ["ئالوەند\u{064E}"],
     'Arabic full stop' => ["ئالوەند\u{06D4}"],
+    'Latin and Kurdish mixed' => ['alwandئالوەند'],
+    'Arabic letter not in Sorani' => ['ثالوەند'],
+    'reserved' => ['admin'],
+    'reserved in another case' => ['KurdType'],
+    'reserved in Kurdish' => ['کوردتایپ'],
     'integer' => [12345],
     'array' => [['alwand']],
 ]);

@@ -2,7 +2,7 @@
 
 namespace App\Providers;
 
-use App\Models\OtpCode;
+use App\Models\VerificationCode;
 use App\Services\LogOtpSender;
 use App\Services\OtpiqOtpSender;
 use App\Services\OtpSender;
@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -29,38 +30,53 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureRateLimiting();
+
+        Password::defaults(fn (): Password => $this->app->isProduction()
+            ? Password::min(8)->letters()->numbers()->uncompromised()
+            : Password::min(8)->letters()->numbers());
     }
 
     /**
      * Define the rate limiters.
      *
-     * Limiters run before validation, so `phone` can still be anything here,
-     * and a bad number must get its 422 however often it is sent. The IP limit
-     * on sending is not here for the same reason: only a request that sends a
-     * code may count towards it, so RequestOtpController applies it.
-     * Verify is limited on phone and IP together, because a limit on the phone
-     * alone would let a stranger lock its owner out of logging in.
+     * Limiters run before validation, so the email or phone can still be
+     * anything here, and a bad one must get its 422 however often it is sent.
+     * The per-IP and whole-site limits on sending are in
+     * VerificationCodeService, because only a request that really sends a code
+     * may count towards them.
+     *
+     * The per-minute limits are keyed on the address and the IP together, so
+     * a stranger cannot use up an owner's allowance from another network.
      */
     private function configureRateLimiting(): void
     {
-        RateLimiter::for('otp-request', function (Request $request): Limit|array {
-            $phone = $request->input('phone');
+        RateLimiter::for('code-send', function (Request $request): Limit|array {
+            $address = $this->codeAddress($request);
 
-            if (! is_string($phone) || preg_match(OtpCode::PHONE_PATTERN, $phone) !== 1) {
+            if ($address === null) {
                 return Limit::none();
             }
 
             return [
-                Limit::perMinute(3)->by('phone-minute:'.$phone),
-                Limit::perHour(10)->by('phone-hour:'.$phone),
+                Limit::perMinute(3)->by('code-send-minute:'.$address.'|'.$request->ip()),
+                Limit::perHour(10)->by('code-send-hour:'.$address),
+                Limit::perDay(10)->by('code-send-day:'.$address),
             ];
         });
 
-        RateLimiter::for('otp-verify', function (Request $request): Limit {
-            $phone = $request->input('phone');
+        RateLimiter::for('code-check', fn (Request $request): Limit => Limit::perMinute(10)
+            ->by('code-check:'.($this->codeAddress($request) ?? '').'|'.$request->ip()));
 
-            return Limit::perMinute(10)->by((is_string($phone) ? $phone : '').'|'.$request->ip());
+        RateLimiter::for('login', function (Request $request): array {
+            $login = $request->input('login');
+
+            return [
+                Limit::perMinute(5)->by('login:'.(is_string($login) ? mb_strtolower(trim($login)) : '').'|'.$request->ip()),
+                Limit::perMinute(20)->by('login-ip:'.$request->ip()),
+            ];
         });
+
+        RateLimiter::for('password-change', fn (Request $request): Limit => Limit::perMinute(5)->by($request->user()->id));
 
         RateLimiter::for('avatar-upload', fn (Request $request): Limit => Limit::perMinute(5)->by($request->user()->id));
 
@@ -69,5 +85,24 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('test-start', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));
 
         RateLimiter::for('test-finish', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));
+    }
+
+    /**
+     * The well-formed email or phone a code request names, or null.
+     */
+    private function codeAddress(Request $request): ?string
+    {
+        $email = $request->input('email');
+        $phone = $request->input('phone');
+
+        if (is_string($email) && str_contains($email, '@')) {
+            return mb_strtolower(trim($email));
+        }
+
+        if (is_string($phone) && preg_match(VerificationCode::PHONE_PATTERN, $phone) === 1) {
+            return $phone;
+        }
+
+        return null;
     }
 }

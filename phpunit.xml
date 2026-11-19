@@ -31,6 +31,7 @@
         <env name="REDIS_PREFIX" value="kurdtype-testing-"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="OTPIQ_API_KEY" value="test-key"/>
+        <env name="TURNSTILE_SECRET_KEY" value="test-turnstile-secret"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>

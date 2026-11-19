@@ -10,7 +10,7 @@ This guide takes a new, empty Ubuntu 24.04 server to a live API. Follow the step
 React site  ──────▶│ api.kurdtype.online│──▶│ Nginx ──▶ PHP-FPM ──▶ Laravel      │
 (Cloudflare Pages) │ ws.kurdtype.online │──▶│ Nginx ──▶ Reverb (127.0.0.1:8080)  │
                    └───────────────────┘   │                                    │
-                                           │ Queue workers ──▶ OTPIQ, Reverb    │
+                                           │ Queue workers ──▶ OTPIQ, Resend    │
                                            │ MySQL and Redis (127.0.0.1 only)   │
                                            └────────────────────────────────────┘
 ```
@@ -43,6 +43,8 @@ This server runs **PHP 8.5** from the `ondrej/php` package archive, not the PHP 
 - [ ] You have the server's IP address and root password from Contabo. Below, `SERVER_IP` means that address.
 - [ ] `kurdtype.online` uses Cloudflare for DNS, and you can log in there.
 - [ ] You have your OTPIQ API key.
+- [ ] You have a Resend API key with sending access, and `kurdtype.online` is verified in Resend.
+- [ ] You have the secret key of the Cloudflare Turnstile widget for `kurdtype.online`.
 - [ ] You can open the repository's settings on GitHub.
 - [ ] You have a password manager or another safe place for secrets.
 
@@ -365,6 +367,8 @@ Open the file with `nano .env`, and fill in these values. Every setting has a co
 | --- | --- |
 | `DB_PASSWORD` | The password from Step 5 |
 | `OTPIQ_API_KEY` | From your OTPIQ dashboard |
+| `RESEND_API_KEY` | From your Resend dashboard (sending access only) |
+| `TURNSTILE_SECRET_KEY` | From Cloudflare > Turnstile > your widget |
 | `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET` | The three values you just generated |
 | `VITE_REVERB_APP_KEY` | The same value as `REVERB_APP_KEY` |
 
@@ -382,7 +386,7 @@ Do not change `REVERB_HOST` to the public address: Nginx blocks publishing from 
 **Check it worked.** This lists anything still empty:
 
 ```bash
-grep -E '^(DB_PASSWORD|OTPIQ_API_KEY|REVERB_APP_ID|REVERB_APP_KEY|REVERB_APP_SECRET|VITE_REVERB_APP_KEY)=$' .env
+grep -E '^(DB_PASSWORD|OTPIQ_API_KEY|RESEND_API_KEY|TURNSTILE_SECRET_KEY|REVERB_APP_ID|REVERB_APP_KEY|REVERB_APP_SECRET|VITE_REVERB_APP_KEY)=$' .env
 ls -l .env
 ```
 
@@ -414,7 +418,7 @@ The `0` means no PHP requirement failed. The second line proves that development
 
 ### Step 10: Generate the app key
 
-This key encrypts queued login codes. **Run this once only.** Running it again replaces the key, and any login code waiting in the queue could no longer be read.
+This key encrypts queued verification codes. **Run this once only.** Running it again replaces the key, and any login code waiting in the queue could no longer be read.
 
 ```bash
 php artisan key:generate --force
@@ -804,17 +808,12 @@ Test the WebSocket through Cloudflare with the command from Step 19, with your r
 
 ### Step 22: Check that the real visitor IP arrives
 
-The per-IP rate limits only work if Laravel sees the visitor's address, not Cloudflare's. Log in once on the website, or send a code to your own number:
-
-```bash
-curl -s -H 'Content-Type: application/json' -H 'Accept: application/json' \
-    -d '{"phone":"964XXXXXXXXXX"}' https://api.kurdtype.online/api/v1/auth/otp/request
-```
+The per-IP rate limits only work if Laravel sees the visitor's address, not Cloudflare's. On the website, use "Forgot password" with your own email or number, so a code is sent. (A request with curl cannot do this, because it has no Turnstile token.)
 
 Then, on the server, see which address was recorded:
 
 ```bash
-sudo mysql kurdtype -e 'SELECT phone, ip, created_at FROM otp_codes ORDER BY id DESC LIMIT 1;'
+sudo mysql kurdtype -e 'SELECT destination, ip, created_at FROM verification_codes ORDER BY id DESC LIMIT 1;'
 ```
 
 **Check it worked.** `ip` must be your own public address. To find it, run `curl -s https://api.ipify.org` on your laptop. If your network uses IPv6, you may see an IPv6 address instead. If it starts with `172.`, `162.158.`, `104.` or `2400:cb00:`, see the [troubleshooting table](#troubleshooting).
@@ -834,13 +833,13 @@ Run the commands **on your laptop**. Do this before announcing the site, and aga
 | Debug is off | On the server: `sudo -u kurdtype php /var/www/kurdtype-api/artisan about --only=environment \| grep -i debug` | `OFF` |
 | Errors reveal nothing | `curl -s https://api.kurdtype.online/api/v1/nope` | A short JSON `message`, with no file paths |
 | Private files are hidden | The loop in Step 18 | No `200` |
-| Rate limits are active | Run the `otp/request` command from Step 22 four times within a minute, adding `-s -o /dev/null -w '%{http_code}\n'` so you can see each status. This sends you 3 real codes | The 4th prints `429` |
+| Rate limits are active | Run `curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -H 'Accept: application/json' -d '{"login":"ratelimitcheck","password":"x"}' https://api.kurdtype.online/api/v1/auth/login` six times within a minute. It sends nothing to anyone | The first 5 print `422`, the 6th prints `429` |
 | CORS allows the real site | `curl -sI -H 'Origin: https://kurdtype.online' https://api.kurdtype.online/api/v1/ping \| grep -i allow-origin` | `https://kurdtype.online` |
 | CORS shuts out localhost | The same command with `Origin: http://localhost:5173` | Still `https://kurdtype.online`. See the note below |
 | Health checks answer | `curl -s -o /dev/null -w '%{http_code}\n' https://api.kurdtype.online/up` and `/api/v1/ping` | `200` |
 | Queue workers run | On the server: `sudo supervisorctl status` | All `RUNNING` |
 | Nothing has failed | On the server: `sudo -u kurdtype php /var/www/kurdtype-api/artisan queue:failed` | `No failed jobs found.` |
-| A real login works | Log in on the website with your own WhatsApp number | The code arrives |
+| Sign-up works by email and by phone | Sign up on the website once with an email and once with a WhatsApp number | Both codes arrive, and each account can then log in with its password |
 | The live leaderboard works | Open it in two browsers, and finish a test with a new best score | The score appears on both |
 
 **A note on the localhost CORS check.** With one allowed site, the header always names that site, whoever asks. The browser compares it with the page's own address, sees that `https://kurdtype.online` is not `http://localhost:5173`, and blocks the response. So the protection works even though the header is still there.
@@ -920,7 +919,7 @@ sudo -u kurdtype php artisan queue:failed
 sudo -u kurdtype php artisan queue:retry all
 ```
 
-A failed job stays for 7 days, then the scheduler removes it. A login code expires after 5 minutes, so retrying an old `SendOtpCode` job is pointless. Look at why it failed instead: `OTPIQ refused the message` usually means the API key is wrong or the credit has run out.
+A failed job stays for 7 days, then the scheduler removes it. A code expires after 10 minutes, so retrying an old `SendVerificationCode` job is pointless. Look at why it failed instead: `OTPIQ refused the message` usually means the API key is wrong or the credit has run out, and a Resend error usually means the API key is wrong or the domain is not verified.
 
 ### Keep the Cloudflare address list current
 
@@ -1015,7 +1014,7 @@ To restore a backup from your laptop, first copy it to your home folder on the s
 | A `.env` change has no effect | Laravel is using its cached settings | Run the commands under [Change a setting](#change-a-setting) |
 | `artisan optimize` says `resources/views` does not exist | The code is older than the fix for this | Deploy the newest `main` |
 | `db:seed` fails with a Faker error | You ran a plain `db:seed` | Use `db:seed --class=WordSeeder --force` |
-| Login codes never arrive | Queue workers are down, or OTPIQ refused them | Run `sudo supervisorctl status`, then `php artisan queue:failed` |
+| Codes never arrive | Queue workers are down, or OTPIQ or Resend refused them | Run `sudo supervisorctl status`, then `php artisan queue:failed` |
 | The leaderboard does not update live | Reverb is down, or the addresses are mixed up | Run `sudo supervisorctl status`, and check that `REVERB_HOST=127.0.0.1` in `.env` |
 | WebSocket gets `Origin not allowed` | The site's host is not in `REVERB_ALLOWED_ORIGINS` | Add the host name, without `https://`, then see [Change a setting](#change-a-setting) |
 | The recorded IP belongs to Cloudflare | Cloudflare has a new address range | Run `cloudflare:check-ranges`, and update `config/trustedproxy.php` |

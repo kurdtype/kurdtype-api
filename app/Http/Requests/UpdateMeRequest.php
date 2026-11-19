@@ -3,9 +3,11 @@
 namespace App\Http\Requests;
 
 use App\Models\User;
+use App\Rules\Username;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class UpdateMeRequest extends FormRequest
 {
@@ -33,21 +35,50 @@ class UpdateMeRequest extends FormRequest
     /**
      * Get the validation rules that apply to the request.
      *
-     * The ranges are Arabic-script letters and digits only. They leave out
-     * invisible characters, the kashida, punctuation and combining marks, which
-     * would let one person's name look identical to another's.
+     * Sending the name the user already has changes nothing, so it passes even
+     * if it was chosen before the stricter rules.
      *
      * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
     {
+        if ($this->isUnchanged()) {
+            return ['username' => ['required', 'string']];
+        }
+
         return [
             'username' => [
                 'required',
                 'string',
-                'regex:/^[\x{0620}-\x{063F}\x{0641}-\x{064A}\x{0660}-\x{0669}\x{0671}-\x{06D3}\x{06D5}\x{06F0}-\x{06F9}A-Za-z0-9_]{3,20}\z/u',
+                new Username,
                 Rule::unique('users', 'username')->ignore($this->user()),
             ],
         ];
+    }
+
+    /**
+     * Get the "after" validation callables for the request.
+     *
+     * @return array<int, callable>
+     */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                if ($validator->errors()->isEmpty() && ! $this->isUnchanged() && ! $this->user()->canChangeUsername()) {
+                    $validator->errors()->add('username', __('validation.custom.username.cooldown'));
+                }
+            },
+        ];
+    }
+
+    /**
+     * Whether the name sent is the one the user already has.
+     */
+    public function isUnchanged(): bool
+    {
+        $username = $this->input('username');
+
+        return is_string($username) && $username === $this->user()->username;
     }
 }

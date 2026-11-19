@@ -4,7 +4,9 @@ use App\Models\Test;
 use App\Models\User;
 use App\Services\LeaderboardService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
@@ -92,4 +94,19 @@ function boardWpms(string $key): array
 function boardWpm(string $key, int $userId): ?float
 {
     return boardWpms($key)[$userId] ?? null;
+}
+
+/**
+ * Answer Turnstile checks without calling Cloudflare. A token "fail" is
+ * refused, like a bot's would be; any other token passes.
+ */
+function fakeTurnstile(): void
+{
+    Http::fake([
+        'https://challenges.cloudflare.com/turnstile/v0/siteverify' => fn (HttpRequest $request) => Http::response(
+            $request['response'] === 'fail'
+                ? ['success' => false, 'error-codes' => ['invalid-input-response']]
+                : ['success' => true],
+        ),
+    ]);
 }
