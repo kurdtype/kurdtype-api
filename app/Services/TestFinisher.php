@@ -85,6 +85,10 @@ class TestFinisher
 
         if ($finishedTest->status === TestStatus::Completed) {
             $finishedTest->leaderboardRank = rescue(fn (): ?int => $this->leaderboard->record($finishedTest));
+
+            if ($finishedTest->leaderboardRank !== null) {
+                rescue(fn () => $finishedTest->update(['rank_at_finish' => $finishedTest->leaderboardRank]));
+            }
         }
 
         return $finishedTest;

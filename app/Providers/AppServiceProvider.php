@@ -2,12 +2,14 @@
 
 namespace App\Providers;
 
+use App\Models\User;
 use App\Models\VerificationCode;
 use App\Services\LogOtpSender;
 use App\Services\OtpiqOtpSender;
 use App\Services\OtpSender;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
@@ -30,6 +32,8 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureRateLimiting();
+
+        Gate::define('admin', fn (User $user): bool => $user->is_admin);
 
         Password::defaults(fn (): Password => $this->app->isProduction()
             ? Password::min(8)->letters()->numbers()->uncompromised()
@@ -75,6 +79,8 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perMinute(20)->by('login-ip:'.$request->ip()),
             ];
         });
+
+        RateLimiter::for('visits', fn (Request $request): Limit => Limit::perMinute(10)->by('visits:'.$request->ip()));
 
         RateLimiter::for('password-change', fn (Request $request): Limit => Limit::perMinute(5)->by($request->user()->id));
 

@@ -1,5 +1,8 @@
 <?php
 
+use App\Http\Controllers\Api\V1\Admin\AdminStatsController;
+use App\Http\Controllers\Api\V1\Admin\AdminTestController;
+use App\Http\Controllers\Api\V1\Admin\AdminUserController;
 use App\Http\Controllers\Api\V1\Auth\ForgotPasswordController;
 use App\Http\Controllers\Api\V1\Auth\LoginController;
 use App\Http\Controllers\Api\V1\Auth\LogoutAllController;
@@ -18,6 +21,7 @@ use App\Http\Controllers\Api\V1\MeTestController;
 use App\Http\Controllers\Api\V1\PingController;
 use App\Http\Controllers\Api\V1\TestController;
 use App\Http\Controllers\Api\V1\UserProfileController;
+use App\Http\Controllers\Api\V1\VisitController;
 use App\Http\Controllers\Api\V1\WordController;
 use Illuminate\Support\Facades\Route;
 
@@ -26,6 +30,7 @@ Route::prefix('v1')->group(function (): void {
     Route::get('words', WordController::class)->name('words.index');
     Route::get('leaderboard', LeaderboardController::class)->name('leaderboard');
     Route::get('users/{username}', UserProfileController::class)->name('users.show');
+    Route::post('visits', VisitController::class)->middleware('throttle:visits')->name('visits.store');
 
     Route::post('auth/register', RegisterController::class)
         ->middleware('throttle:code-send')
@@ -72,5 +77,13 @@ Route::prefix('v1')->group(function (): void {
         Route::post('tests/{test}/finish', [TestController::class, 'finish'])
             ->middleware('throttle:test-finish')
             ->name('tests.finish');
+
+        Route::middleware('can:admin')->prefix('admin')->name('admin.')->group(function (): void {
+            Route::get('stats', AdminStatsController::class)->name('stats');
+            Route::get('users', [AdminUserController::class, 'index'])->name('users.index');
+            Route::delete('users/{user}', [AdminUserController::class, 'destroy'])->name('users.destroy');
+            Route::get('tests/suspicious', [AdminTestController::class, 'suspicious'])->name('tests.suspicious');
+            Route::delete('tests/{test}', [AdminTestController::class, 'destroy'])->name('tests.destroy');
+        });
     });
 });

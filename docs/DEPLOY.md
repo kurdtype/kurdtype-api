@@ -713,7 +713,7 @@ The output starts with `HTTP/1.1 101 Switching Protocols` and later shows `pushe
 
 ### Step 20: Set up cron and backups
 
-**Scheduled jobs.** Laravel's scheduler removes expired login tokens and old failed jobs, and checks that the Cloudflare address list is current.
+**Scheduled jobs.** Laravel's scheduler removes expired login tokens and old failed jobs, and checks that the Cloudflare address list is current. Every hour it deletes accounts left unconfirmed for a day and codes older than a week. Every night at 00:10 Baghdad time it copies yesterday's visitor counts from Redis into the database.
 
 **The backup's database user.** Create a separate user that can only read. Generate a password with `openssl rand -hex 32`, then run `sudo mysql` and paste this with your password:
 
@@ -768,7 +768,7 @@ total 12
 -rw-r----- 1 kurdtype alwand 10608 Nov  7 17:38 kurdtype-2026-11-07-173808.sql.gz
 ```
 
-After that you see your two cron lines and the three scheduled commands: `cloudflare:check-ranges`, `sanctum:prune-expired` and `queue:prune-failed`.
+After that you see your two cron lines and the five scheduled commands: `cloudflare:check-ranges`, `sanctum:prune-expired`, `queue:prune-failed`, `model:prune` and `stats:snapshot`.
 
 ---
 
@@ -819,6 +819,18 @@ sudo mysql kurdtype -e 'SELECT destination, ip, created_at FROM verification_cod
 **Check it worked.** `ip` must be your own public address. To find it, run `curl -s https://api.ipify.org` on your laptop. If your network uses IPv6, you may see an IPv6 address instead. If it starts with `172.`, `162.158.`, `104.` or `2400:cb00:`, see the [troubleshooting table](#troubleshooting).
 
 **How the real IP is protected.** Cloudflare puts the visitor's address in a header called `CF-Connecting-IP`, and recommends that header for this job. `X-Forwarded-For` can also carry whatever the visitor sent. So Nginx passes only the `CF-Connecting-IP` value to PHP, and Laravel believes it only when the connection really comes from a Cloudflare address listed in `config/trustedproxy.php`. Someone who connects straight to the server can send any header they like, and Laravel still uses their real address.
+
+---
+
+### Make yourself the admin
+
+Sign up on the website with your own email or number, and confirm the code. Then, on the server:
+
+```bash
+sudo -u kurdtype php /var/www/kurdtype-api/artisan admin:grant <your email, phone or username>
+```
+
+**Check it worked.** It prints `<your username> is now an admin.`, and after you log in again the website shows the admin pages. No request to the API can make an admin, so this command is the only way. To undo it, add `--revoke`.
 
 ---
 

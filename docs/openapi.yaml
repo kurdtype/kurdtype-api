@@ -718,8 +718,9 @@ paths:
       description: |
         Send once per browser session when the site opens (keep a flag in
         `sessionStorage`), with or without a token. No body. The server counts
-        unique visitors per day from the IP and browser, mixed with a secret
-        that changes daily, and never stores the IP itself.
+        unique visitors from the IP and browser, mixed with a secret key. It
+        keeps only a count that cannot be turned back into visitors (a Redis
+        HyperLogLog), so no IP or visitor id is stored.
         Rate limited: 10 per minute per IP.
       responses:
         '204': { description: Counted }
