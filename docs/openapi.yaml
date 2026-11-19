@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: KurdType API
-  version: 2.1.0
+  version: 2.1.1
   description: |
     The contract between the KurdType backend (Laravel, Alwand) and the
     frontend (React, Mohammed). If something here changes, both sides must
@@ -925,7 +925,7 @@ components:
         Names chosen before 2.0.0 keep working even if they break these rules.
       minLength: 3
       maxLength: 20
-      pattern: '^(?:[ئابپتجچحخدرڕزژسشعغفڤقکگلڵمنوۆەهیێيىكھٸ0-9٠-٩۰-۹_]{3,20}|[A-Za-z0-9٠-٩۰-۹_]{3,20})$'
+      pattern: '^(?=.*[A-Za-zئابپتجچحخدرڕزژسشعغفڤقکگلڵمنوۆەهیێيىكھٸ])(?:[ئابپتجچحخدرڕزژسشعغفڤقکگلڵمنوۆەهیێيىكھٸ0-9٠-٩۰-۹_]{3,20}|[A-Za-z0-9٠-٩۰-۹_]{3,20})$'
       example: ئالوەند
 
     Duration:
